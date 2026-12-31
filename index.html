@@ -1,0 +1,90 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>Fall Line</title>
+    <link rel="icon" href="data:," />
+    <link rel="stylesheet" href="/src/style.css" />
+  </head>
+  <body>
+    <canvas id="game"></canvas>
+
+    <div id="loading" class="screen">
+      <p class="wordmark">Fall Line</p>
+      <p class="quiet" id="loading-text">Building trails</p>
+    </div>
+
+    <aside id="menu" class="sheet hidden">
+      <header>
+        <p class="wordmark">Fall Line</p>
+        <p class="quiet">Downhill mountain biking</p>
+      </header>
+
+      <section>
+        <h2>Trails</h2>
+        <div id="levels"></div>
+        <p id="level-desc" class="desc"></p>
+      </section>
+
+      <section>
+        <h2>Controls <span id="controls-device"></span></h2>
+        <table id="controls-pad" class="keys hidden">
+          <tr><th>Left stick</th><td>Steer. Push or pull to shift weight and pitch in the air</td></tr>
+          <tr><th>RT</th><td>Pedal</td></tr>
+          <tr><th>LT</th><td>Both brakes. X or LB rear only, RB front only</td></tr>
+          <tr><th>Right stick, sideways</th><td>Flick the back end round: whips in the air, slides on dirt</td></tr>
+          <tr><th>Right stick, up/down</th><td>Pump: down to crouch, up to push</td></tr>
+          <tr><th>A</th><td>Hold to crouch, let go to pop</td></tr>
+          <tr><th>Y, Back, Start</th><td>Respawn, restart, pause</td></tr>
+        </table>
+        <table id="controls-keys" class="keys">
+          <tr><th>A D or arrows</th><td>Steer</td></tr>
+          <tr><th>W, S</th><td>Pedal, both brakes. Shift or X for rear brake only</td></tr>
+          <tr><th>Q E</th><td>Flick the back end left or right</td></tr>
+          <tr><th>Space</th><td>Pump: hold to crouch, let go to push or pop</td></tr>
+          <tr><th>I K</th><td>Shift weight forward or back</td></tr>
+          <tr><th>R, Backspace, Esc</th><td>Respawn, restart, pause. C camera, M sound</td></tr>
+        </table>
+      </section>
+
+      <footer class="quiet" id="menu-hint">Enter to ride</footer>
+    </aside>
+
+    <div id="hud" class="hidden">
+      <div class="hud-time">
+        <div id="hud-time">0:00.00</div>
+        <div id="hud-split"></div>
+      </div>
+      <div class="hud-best"><span>Best</span> <b id="hud-best"></b></div>
+      <div class="hud-speed"><b id="hud-speed">0</b> km/h</div>
+      <div id="hud-toast"></div>
+    </div>
+
+    <div id="countdown" class="hidden"></div>
+
+    <div id="pause" class="screen dim hidden">
+      <div class="sheet card">
+        <h2>Paused</h2>
+        <button data-act="resume">Resume</button>
+        <button data-act="restart">Restart run</button>
+        <button data-act="menu">Back to trails</button>
+      </div>
+    </div>
+
+    <div id="finish" class="screen dim hidden">
+      <div class="sheet card">
+        <h2 id="fin-title"></h2>
+        <p class="fin-time" id="fin-time"></p>
+        <p class="quiet" id="fin-medal"></p>
+        <p class="quiet" id="fin-detail"></p>
+        <table id="fin-splits" class="keys"></table>
+        <button data-act="restart">Ride again</button>
+        <button data-act="next">Next trail</button>
+        <button data-act="menu">Back to trails</button>
+      </div>
+    </div>
+
+    <script type="module" src="/src/main.ts"></script>
+  </body>
+</html>
