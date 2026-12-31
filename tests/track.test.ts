@@ -43,6 +43,7 @@ describe.each(LEVELS.map((l) => [l.id, l] as const))('track %s', (_id, level) =>
     const p = { x: 0, y: 0, z: 0, tx: 0, tz: 0 };
     let worst = 0;
     for (let s = 0; s < track.length; s += 0.9) {
+      if (track.gullyAt(s) > 0) continue; // Bridge edges are meant to be sheer.
       track.pointAt(s, p);
       for (let t = -12; t <= 12; t += 0.8) {
         const x = p.x + p.tz * t;

@@ -242,8 +242,8 @@ function rock(): THREE.DataTexture {
   let i = 0;
   pixels(c, (u, v, o) => {
     const b = n(u, v);
-    const k = Math.min(1, Math.abs(crack(u, v)) * 9);
-    const l = 136 + 74 * b + (rnd() - 0.5) * 16;
+    const k = Math.min(1, 0.45 + Math.abs(crack(u, v)) * 26);
+    const l = 132 + 96 * b + 30 * lichen(v, u) + (rnd() - 0.5) * 16;
     const g = l * (0.5 + 0.5 * k);
     const moss = clamp((lichen(u, v) - 0.17) * 6, 0, 1);
     o[0] = g + (150 - g) * moss * 0.4;
@@ -261,7 +261,7 @@ function bark(): THREE.DataTexture {
   const w = fractal(3, 3, rnd);
   pixels(c, (u, v, o) => {
     // Vertical plates: stretch the noise along the trunk.
-    const p = n(u * 2 + 0.06 * w(u, v), v * 0.5 + 0.5 * Math.floor(v * 2));
+    const p = n(u * 4 + 0.12 * w(u, v), v);
     const k = 105 + 120 * p + (rnd() - 0.5) * 22;
     o[0] = k * 1.05;
     o[1] = k * 0.93;
@@ -322,21 +322,21 @@ export function boughTexture(dry = false): THREE.DataTexture {
   return cutout(
     256,
     256,
-    dry ? '#5a4a34' : '#2c3f22',
+    dry ? '#5a4a34' : '#4a6038',
     (ctx, rnd) => {
       ctx.lineCap = 'round';
       const needles = (x0: number, y0: number, x1: number, y1: number, len: number): void => {
         const d = Math.hypot(x1 - x0, y1 - y0);
         const a = Math.atan2(y1 - y0, x1 - x0);
-        for (let t = 0; t < d; t += 1.1) {
+        for (let t = 0; t < d; t += 2.6) {
           const x = x0 + ((x1 - x0) * t) / d;
           const y = y0 + ((y1 - y0) * t) / d;
           for (const side of [-1, 1]) {
             const b = a + side * (0.55 + rnd() * 0.5);
             const l = len * (0.6 + rnd() * 0.5) * (1 - 0.4 * (t / d));
             const k = 0.55 + rnd() * 0.6;
-            ctx.strokeStyle = dry ? `rgb(${122 * k},${100 * k},${70 * k})` : `rgb(${70 * k},${100 * k},${52 * k})`;
-            ctx.lineWidth = 1.5;
+            ctx.strokeStyle = dry ? `rgb(${122 * k},${100 * k},${70 * k})` : `rgb(${92 * k},${122 * k},${70 * k})`;
+            ctx.lineWidth = 1.7;
             ctx.beginPath();
             ctx.moveTo(x, y);
             ctx.lineTo(x + Math.cos(b) * l, y + Math.sin(b) * l);
@@ -351,8 +351,8 @@ export function boughTexture(dry = false): THREE.DataTexture {
         ctx.stroke();
       };
       // Root at the bottom centre, tip at the top.
-      for (let i = 0; i < 11; i++) {
-        const t = i / 11;
+      for (let i = 0; i < 9; i++) {
+        const t = i / 9;
         const y = 246 - 205 * t;
         for (const side of [-1, 1]) {
           const reach = (104 - 78 * t) * (0.75 + rnd() * 0.3) * (t < 0.12 ? 0.55 : 1);

@@ -6,7 +6,7 @@ import type { World } from '../world/world';
 import { clothTexture, groundTextures } from './textures';
 
 function rockGeometry(seed: number): THREE.BufferGeometry {
-  const geo = new THREE.IcosahedronGeometry(1, 5);
+  const geo = new THREE.IcosahedronGeometry(1, 3);
   const p = geo.getAttribute('position');
   const rnd = mulberry32(seed);
   // Slice a sphere with random planes for fractured faces, then roughen.
@@ -91,6 +91,7 @@ const P = (): { x: number; y: number; z: number; tx: number; tz: number } => ({ 
 /** Rocks, timberwork, course tape, gates and signs. */
 export class Scenery {
   readonly group = new THREE.Group();
+  private culls: { x: number; z: number; mesh: THREE.Object3D }[] = [];
   private wood: THREE.MeshStandardMaterial;
   private barkMat: THREE.MeshStandardMaterial;
 
@@ -102,6 +103,10 @@ export class Scenery {
     this.buildTimber();
     this.buildTape();
     this.buildGates();
+  }
+
+  update(camera: THREE.Vector3, detail: number): void {
+    for (const c of this.culls) c.mesh.visible = Math.hypot(c.x - camera.x, c.z - camera.z) < 60 + 110 * detail;
   }
 
   private side(p: ReturnType<typeof P>, t: number): [number, number] {
@@ -140,6 +145,7 @@ export class Scenery {
       });
       mesh.castShadow = mesh.receiveShadow = true;
       mesh.computeBoundingSphere();
+      this.culls.push({ x: mesh.boundingSphere!.center.x, z: mesh.boundingSphere!.center.z, mesh });
       this.group.add(mesh);
     }
   }
@@ -166,7 +172,7 @@ export class Scenery {
 
     // Log retaining walls hold up every drop.
     for (const { s, f } of track.features) {
-      if (f.kind !== 'drop' || f.lip === undefined) continue;
+      if (f.kind !== 'drop' || f.rock || f.lip === undefined) continue;
       const sl = s + f.lip + 0.1;
       track.pointAt(sl, p);
       const hw = track.widthAt(sl) + 0.35;
@@ -219,7 +225,7 @@ export class Scenery {
       const s = rnd() * track.length;
       if (rnd() > track.forestAt(s)) continue;
       track.pointAt(s, p);
-      const t = (rnd() < 0.5 ? -1 : 1) * (track.widthAt(s) + 2.4 + rnd() * 9);
+      const t = (rnd() < 0.5 ? -1 : 1) * (track.widthAt(s) + 1.5 + rnd() * 9);
       const [x, z] = this.side(p, t);
       if (rnd() < 0.45) {
         const y = track.heightAt(x, z);
@@ -256,13 +262,13 @@ export class Scenery {
         const onBridge = track.bridges.some((b) => s > b.s0 - 2 && s < b.s1 + 2);
         // Tape matters most on the outside of corners and beside jumps.
         const outside = track.curvatureAt(s) * side < -1 / 60;
-        const wanted = outside || Math.sin(s * 0.021 + side) > -0.25;
+        const wanted = outside || Math.sin(s * 0.021 + side) > 0.35;
         if (onBridge || !wanted) {
           prev = null;
           continue;
         }
         track.pointAt(s, p);
-        const t = side * (track.widthAt(s) + 1.15 + rnd() * 0.3);
+        const t = side * (track.widthAt(s) + 0.9 + rnd() * 0.35);
         const [x, z] = this.side(p, t);
         const y = track.heightAt(x, z);
         const lx = (rnd() - 0.5) * 0.12;
@@ -297,7 +303,7 @@ export class Scenery {
     geo.setAttribute('uv', new THREE.Float32BufferAttribute(uv, 2));
     geo.setIndex(idx);
     geo.computeVertexNormals();
-    const colour = this.world.level.grade === 'blue' ? '#1f55b5' : '#c22a22';
+    const colour = this.world.level.grade === 'black' ? '#1f55b5' : '#c22a22';
     const tex = clothTexture(
       (ctx, w, h) => {
         ctx.fillStyle = '#eceae4';

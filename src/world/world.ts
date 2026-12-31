@@ -116,7 +116,7 @@ export class World implements Terrain {
       for (let i = 0; i < count; i++) {
         const s = track.sMin + rnd() * span;
         const forest = track.forestAt(s);
-        const clear = track.widthAt(s) + 1.7 + 2.6 * (1 - forest);
+        const clear = track.widthAt(s) + 1.05 + 2.6 * (1 - forest);
         const lo = Math.max(tMin, clear);
         const u = rnd();
         const t = (rnd() < 0.5 ? -1 : 1) * (lo + (tMax - lo) * u * (0.45 + 0.55 * u));
@@ -141,16 +141,31 @@ export class World implements Terrain {
     place(3.2, 42, 130, false);
     place(2.2, 130, 330, false);
 
+    // Bedrock features sit among boulders that shoulder right up to the tread.
+    for (const { s: fs, f } of track.features) {
+      if (!f.rock) continue;
+      for (let s = fs + f.len * 0.3; s < fs + f.len + 1; s += 0.75) {
+        for (const side of [-1, 1]) {
+          const size = 0.35 + rnd() * 0.5;
+          track.pointAt(s, p);
+          const t = side * (track.widthAt(s) + size * 0.85 + 0.12 + rnd() * 0.3);
+          const x = p.x + p.tz * t;
+          const z = p.z - p.tx * t;
+          this.rocks.push({ x, y: Math.min(track.heightAt(x, z), track.elevAt(s)) - size * 0.1, z, sx: size * 1.1, sy: size * (0.6 + rnd() * 0.4), sz: size * 1.2, rot: rnd() * 6.28, s });
+        }
+      }
+    }
+
     const rocks = Math.round(span * 1.6 * theme.rockDensity);
     for (let i = 0; i < rocks; i++) {
       const s = track.sMin + rnd() * span;
       const hw = track.widthAt(s);
       const near = rnd() < (track.roughAt(s) > 0.06 ? 0.85 : 0.4);
-      const t = (rnd() < 0.5 ? -1 : 1) * (near ? hw + 0.6 + rnd() * 3 : hw + 3 + rnd() * 40);
+      const t = (rnd() < 0.5 ? -1 : 1) * (near ? hw + 0.4 + rnd() * 2.6 : hw + 3 + rnd() * 40);
       track.pointAt(s, p);
       const x = p.x + p.tz * t;
       const z = p.z - p.tx * t;
-      if (track.distanceBrute(x, z) < hw + 0.55) continue;
+      if (track.distanceBrute(x, z) < hw + 0.38) continue;
       const size = near ? 0.14 + rnd() * rnd() * 0.65 : 0.25 + rnd() ** 3 * 2.6;
       this.rocks.push({
         x,

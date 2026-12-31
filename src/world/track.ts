@@ -30,12 +30,14 @@ export const SURFACES: Record<SurfaceKind, Surface> = {
 const SURFACE_ORDER: SurfaceKind[] = ['hardpack', 'loose', 'rock', 'roots', 'wood', 'offtrack'];
 
 export interface Feature {
-  kind: 'rollers' | 'table' | 'gap' | 'drop' | 'kicker' | 'steps' | 'dip';
+  kind: 'rollers' | 'table' | 'gap' | 'drop' | 'kicker' | 'steps' | 'dip' | 'roll';
   len: number;
   /** Height above the benched trail at distance x into the feature. */
   h: (x: number) => number;
   /** Distance into the feature of the take-off lip, if any. */
   lip?: number;
+  /** Built from bedrock rather than dirt and timber. */
+  rock?: boolean;
 }
 
 function riseArc(H: number, angleDeg: number): { len: number; h: (x: number) => number } {
@@ -123,11 +125,12 @@ export function gap(H: number, lipDeg: number, gapLen: number, landH: number, la
 }
 
 /** Drop: the trail eases up onto a ledge that ends in a near-vertical step. */
-export function drop(H: number, runIn: number): Feature {
+export function drop(H: number, runIn: number, rock = false): Feature {
   const flat = 2.5;
   const wall = 0.22;
   return {
     kind: 'drop',
+    rock,
     len: runIn + flat + wall,
     lip: runIn + flat,
     h: (x) => {
@@ -150,11 +153,23 @@ export function kicker(H: number, lipDeg: number): Feature {
   };
 }
 
+/** Rock roll: a slab the trail climbs onto and then plunges down, too steep to stand on. */
+export function roll(H: number, runIn: number, angleDeg: number): Feature {
+  const down = descend(H, angleDeg, 1.6, 3.5);
+  return {
+    kind: 'roll',
+    rock: true,
+    len: runIn + 1 + down.len,
+    h: (x) => (x < runIn ? H * smoothstep(0, 1, x / runIn) : x < runIn + 1 ? H : down.h(x - runIn - 1)),
+  };
+}
+
 /** A staircase of small ledges, like rock steps. */
 export function steps(n: number, h: number, spacing: number): Feature {
   const wall = 0.25;
   return {
     kind: 'steps',
+    rock: true,
     len: n * spacing,
     h: (x) => {
       const u = x % spacing;
@@ -437,6 +452,11 @@ export class Track {
       }
       for (let i = i0; i < i1; i++) if (kRaw[i] !== 0) kRaw[i] -= sum / count;
     }
+    for (const { s, f } of feats) {
+      if (!f.rock) continue;
+      const from = f.kind === 'steps' ? s : s + f.len * 0.4;
+      for (let i = Math.ceil((from - this.sMin) / DS); i <= (s + f.len + 0.6 - this.sMin) / DS; i++) this.surf[i] = SURFACE_ORDER.indexOf('rock');
+    }
     this.kappa = boxSmooth(kRaw, 8, 2);
     const bankS = boxSmooth(bRaw, 8, 2);
     this.camber = boxSmooth(cRaw, 6, 2);
@@ -663,20 +683,27 @@ export class Track {
     out.y = this.elevAt(s);
   }
 
+  /** Rock gardens have a line through them: stones are lower along a wandering path. */
+  private lineEase(s: number, t: number): number {
+    const line = 0.6 * this.widthAt(s) * vnoise(s / 6.5, 5.5, 77);
+    return 0.42 + 0.58 * smoothstep(0.12, 0.55, Math.abs(t - line));
+  }
+
   private treadHeight(x: number, z: number, s: number, t: number): number {
     let h = this.elevAt(s);
     const B = this.arr(this.bank, s);
     if (B !== 0) {
       const w = this.widthAt(s);
       const o0 = 0.5 * w;
-      const o = (B > 0 ? -t : t) + o0;
+      // The berm tops out just past the tread, then the bank falls away.
+      const o = Math.min((B > 0 ? -t : t) + o0, w + o0 + 0.4);
       if (o > 0) h += (Math.abs(B) * 0.84 * o * o) / (2 * (w + o0));
     }
     h += this.arr(this.camber, s) * t;
     const r = this.arr(this.rough, s);
     if (r > 0.001) {
       if (this.surfaceKindAtS(s) === 'roots') h += r * 1.9 * rootField(x, z, 31);
-      else h += r * (1.35 * stoneField(x, z, 0.85, 31) + 0.35 * stoneField(x, z, 0.37, 47));
+      else h += r * this.lineEase(s, t) * Math.max(2.1 * stoneField(x, z, 1.6, 23), 1.35 * stoneField(x, z, 0.8, 31), 0.6 * stoneField(x, z, 0.4, 47));
     }
     const chop = this.arr(this.chop, s);
     if (chop > 0.01) {

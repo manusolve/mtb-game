@@ -12,7 +12,7 @@ export const windTime = { value: 0 };
 type Rnd = () => number;
 
 /** Foliage cards: no normal flip on back faces, a little light through the leaf, wind sway. */
-function foliageMaterial(map: THREE.Texture, sway: number, alphaTest: number): THREE.MeshStandardMaterial {
+function foliageMaterial(map: THREE.Texture, sway: number, alphaTest: number, billboard = false): THREE.MeshStandardMaterial {
   const mat = new THREE.MeshStandardMaterial({ map, alphaTest, side: THREE.DoubleSide, vertexColors: true, roughness: 0.85 });
   mat.onBeforeCompile = (sh) => {
     sh.uniforms.uTime = windTime;
@@ -29,6 +29,18 @@ function foliageMaterial(map: THREE.Texture, sway: number, alphaTest: number): T
       }
       #endif`,
     );
+    if (billboard) {
+      // Turn each card about its trunk to face the camera.
+      sh.vertexShader = sh.vertexShader
+        .replace(
+          '#include <beginnormal_vertex>',
+          `mat3 card = mat3(instanceMatrix);
+          vec2 toCam = normalize(cameraPosition.xz - instanceMatrix[3].xz);
+          vec3 side = vec3(toCam.y, 0.0, -toCam.x);
+          vec3 objectNormal = transpose(card) * normalize(side * normal.x + vec3(0.0, normal.y, 0.0) + vec3(toCam.x, 0.0, toCam.y) * normal.z);`,
+        )
+        .replace('#include <begin_vertex>', '#include <begin_vertex>\ntransformed = inverse(card) * (side * position.x * length(card[0]) + vec3(0.0, position.y * length(card[1]), 0.0));');
+    }
     sh.fragmentShader = sh.fragmentShader
       .replace('#include <normal_fragment_begin>', THREE.ShaderChunk.normal_fragment_begin.replace('gl_FrontFacing ? 1.0 : - 1.0', '1.0'))
       .replace(
@@ -42,7 +54,7 @@ function foliageMaterial(map: THREE.Texture, sway: number, alphaTest: number): T
         #endif`,
       );
   };
-  mat.customProgramCacheKey = () => `foliage${sway}`;
+  mat.customProgramCacheKey = () => `foliage${sway}${billboard}`;
   return mat;
 }
 
@@ -200,7 +212,6 @@ function bakeImpostor(renderer: THREE.WebGLRenderer, model: TreeModel, leafMap: 
 }
 
 function impostorGeometry(model: TreeModel): THREE.BufferGeometry {
-  const quads = [0, Math.PI / 2].map((a) => {
     const g = new THREE.PlaneGeometry(model.width, model.height, 2, 1);
     g.translate(0, model.height / 2, 0);
     const n = g.getAttribute('normal');
@@ -210,10 +221,7 @@ function impostorGeometry(model: TreeModel): THREE.BufferGeometry {
       n.setXYZ(i, v.x, v.y, v.z);
     }
     g.setAttribute('color', new THREE.BufferAttribute(new Float32Array(p.count * 3).fill(1), 3));
-    g.rotateY(a);
     return g;
-  });
-  return mergeGeometries(quads)!;
 }
 
 interface Lod {
@@ -250,7 +258,7 @@ export class Vegetation {
     const models = [spruce(mulberry32(7)), pine(mulberry32(8))];
     const leafMat = foliageMaterial(leafMap, 0.05, 0.35);
     const woodMat = new THREE.MeshStandardMaterial({ map: groundTextures().bark, roughness: 0.95, color: 0xa89a8c });
-    const far = models.map((m) => ({ geo: impostorGeometry(m), mat: foliageMaterial(bakeImpostor(renderer, m, leafMap), 0, 0.4) }));
+    const far = models.map((m) => ({ geo: impostorGeometry(m), mat: foliageMaterial(bakeImpostor(renderer, m, leafMap), 0, 0.4, true) }));
     const p = { x: 0, y: 0, z: 0, tx: 0, tz: 0 };
 
     const a = new THREE.Color(theme.foliage[0]);
@@ -392,7 +400,7 @@ export class Vegetation {
 
   update(camera: THREE.Vector3, detail: number): void {
     for (const l of this.lods) {
-      const near = Math.hypot(l.x - camera.x, l.z - camera.z) < 80 * detail;
+      const near = Math.hypot(l.x - camera.x, l.z - camera.z) < 66 * detail;
       for (const o of l.near) o.visible = near;
       for (const o of l.far) o.visible = !near;
     }

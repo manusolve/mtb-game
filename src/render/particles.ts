@@ -1,6 +1,6 @@
 import * as THREE from 'three';
 
-const MAX = 420;
+const MAX = 900;
 
 /** Pooled dust / roost particles rendered as soft points. */
 export class Dust {
@@ -25,21 +25,23 @@ export class Dust {
       depthWrite: false,
       uniforms: { scale: { value: 600 } },
       vertexShader: `
-        attribute vec2 aux; attribute vec3 color; uniform float scale; varying vec3 vColor; varying float vAlpha;
+        attribute vec2 aux; attribute vec3 color; uniform float scale; varying vec3 vColor; varying float vAlpha; varying float vSeed; varying float vFade;
         void main(){
+          vSeed = float(gl_VertexID) * 1.37;
           vColor = color; vAlpha = aux.y;
           vec4 mv = modelViewMatrix * vec4(position, 1.0);
+          vFade = smoothstep(0.8, 2.6, -mv.z);
           gl_PointSize = aux.x * scale / max(0.1, -mv.z);
           gl_Position = projectionMatrix * mv;
         }`,
       fragmentShader: `
-        varying vec3 vColor; varying float vAlpha;
+        varying vec3 vColor; varying float vAlpha; varying float vSeed; varying float vFade;
+        float n(vec2 p){ return 0.5 + 0.25 * sin(p.x * 5.1 + vSeed) * sin(p.y * 6.3 - vSeed * 1.7) + 0.25 * sin(p.x * 11.0 - p.y * 9.0 + vSeed * 3.0); }
         void main(){
           float d = length(gl_PointCoord - 0.5) * 2.0;
-          float a = smoothstep(1.0, 0.25, d) * vAlpha;
+          float a = smoothstep(1.0, 0.25, d) * vAlpha * vFade * (0.35 + 0.9 * n(gl_PointCoord));
           if (a < 0.01) discard;
           gl_FragColor = vec4(vColor, a);
-          #include <colorspace_fragment>
         }`,
     });
     this.points = new THREE.Points(this.geo, mat);
@@ -84,7 +86,7 @@ export class Dust {
       this.pos[j + 1] += this.vel[j + 1] * dt;
       this.pos[j + 2] += this.vel[j + 2] * dt;
       this.aux[i * 2] = this.size[i] * (1 + 2.2 * (1 - k));
-      this.aux[i * 2 + 1] = 0.5 * k;
+      this.aux[i * 2 + 1] = 0.3 * k * k;
     }
     this.geo.attributes.position.needsUpdate = true;
     this.geo.attributes.color.needsUpdate = true;

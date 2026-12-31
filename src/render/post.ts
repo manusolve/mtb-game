@@ -52,7 +52,7 @@ export class Post {
           vec2 q = vUv - vec2(0.5, 0.52);
           float r = length(q);
           vec3 c = texture2D(t, vUv).rgb;
-          float amt = speed * smoothstep(0.24, 0.8, r) * 0.055;
+          float amt = speed * smoothstep(0.3, 0.85, r) * 0.02;
           if (amt > 0.0005) {
             float j = h(gl_FragCoord.xy + time);
             for (int i = 1; i <= 7; i++) c += texture2D(t, vUv - q * amt * (float(i) - j)).rgb;
@@ -64,7 +64,7 @@ export class Post {
           // Cool the shadows, warm the highlights, pull saturation back a touch.
           c = mix(vec3(l), c, 0.94);
           c *= mix(vec3(0.97, 1.0, 1.04), vec3(1.02, 1.0, 0.975), smoothstep(0.1, 0.7, l));
-          c *= 1.0 - 0.32 * smoothstep(0.35, 0.95, r);
+          c *= 1.0 - 0.22 * smoothstep(0.35, 0.95, r);
           gl_FragColor = vec4(c, 1.0);
           #include <colorspace_fragment>
           gl_FragColor.rgb += (h(gl_FragCoord.xy + fract(time) * 61.0) - 0.5) * 0.022;

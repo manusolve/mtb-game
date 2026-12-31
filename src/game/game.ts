@@ -26,6 +26,7 @@ interface LevelVisual {
   group: THREE.Group;
   sky: Sky;
   plants: Vegetation;
+  scenery: Scenery;
   dustColor: THREE.Color;
 }
 
@@ -158,13 +159,14 @@ export class Game {
       const world = new World(LEVELS[i]);
       const theme = LEVELS[i].theme;
       const group = new THREE.Group();
-      group.add(new TerrainMeshes(world.track, theme).group, new Scenery(world).group);
+      const scenery = new Scenery(world);
+      group.add(new TerrainMeshes(world.track, theme).group, scenery.group);
       const sky = new Sky(this.renderer, theme);
       const plants = new Vegetation(this.renderer, world);
       group.add(sky.group, plants.group);
       group.visible = false;
       this.scene.add(group);
-      this.visuals.push({ world, group, sky, plants, dustColor: new THREE.Color(theme.dust) });
+      this.visuals.push({ world, group, sky, plants, scenery, dustColor: new THREE.Color(theme.dust) });
     }
     this.ui.buildMenu(
       this.visuals.map((v) => ({ length: v.world.track.length, drop: v.world.track.elevAt(0) - v.world.track.elevAt(v.world.track.length) })),
@@ -309,7 +311,9 @@ export class Game {
     if (this.active >= 0) {
       const v = this.visuals[this.active];
       v.sky.update(this.camera);
-      v.plants.update(this.camera.position, [0.45, 0.65, 0.85, 1][this.quality]);
+      const detail = [0.45, 0.65, 0.85, 1][this.quality];
+      v.plants.update(this.camera.position, detail);
+      v.scenery.update(this.camera.position, detail);
     }
     if (!this.skipDraw) this.post.render(this.scene, this.camera, this.exposure, this.blurSpeed, windTime.value);
     this.adaptQuality(dt);
@@ -423,7 +427,7 @@ export class Game {
         this.audio.land(e.impact);
         this.input.rumble(0.25 + e.impact / 8, 160);
         this.shake = Math.min(1, e.impact / 7);
-        this.burst(sim.rear.cx, sim.rear.cy, sim.rear.cz, Math.round(6 + e.impact * 3), 1.2 + e.impact * 0.3);
+        this.burst(sim.rear.cx, sim.rear.cy, sim.rear.cz, Math.round(10 + e.impact * 6), 1.2 + e.impact * 0.3);
         if (this.state === 'riding' && e.airTime > 0.75) {
           const whip = e.whip > 0.45 ? `Whip ${Math.round((e.whip * 180) / Math.PI)}°` : '';
           this.ui.toast(whip || `${e.distance.toFixed(1)} m`, whip ? `${e.distance.toFixed(1)} m, ${e.airTime.toFixed(2)} s` : `${e.airTime.toFixed(2)} s in the air`);
@@ -500,7 +504,7 @@ export class Game {
     for (let i = 0; i < n; i++) {
       const a = Math.random() * Math.PI * 2;
       const r = power * (0.3 + Math.random());
-      this.dust.emit(x, y + 0.05, z, Math.cos(a) * r, 0.4 + Math.random() * power * 0.6, Math.sin(a) * r, col, 0.16 + Math.random() * 0.14, 0.5 + Math.random() * 0.5);
+      this.dust.emit(x, y + 0.05, z, Math.cos(a) * r, 0.4 + Math.random() * power * 0.6, Math.sin(a) * r, col, 0.07 + Math.random() * 0.1, 0.4 + Math.random() * 0.5);
     }
   }
 
@@ -511,14 +515,14 @@ export class Game {
     for (const w of [sim.rear, sim.front]) {
       if (!w.grounded) continue;
       const loose = w.surface?.kind === 'loose' || w.surface?.kind === 'offtrack' ? 1 : 0.45;
-      let rate = w.slide * 14 * loose;
+      let rate = w.slide * 34 * loose;
       // Roost off the rear tyre under power, and a little haze at speed on loose ground.
-      if (!w.front) rate += (this.controls.pedal > 0.3 ? 5 : 0) * loose + (loose > 0.5 ? sim.speed * 0.5 : 0);
+      if (!w.front) rate += (this.controls.pedal > 0.3 ? 10 : 0) * loose + (loose > 0.5 ? sim.speed * 1.6 : 0);
       const n = rate * dt;
       const count = Math.floor(n) + (Math.random() < n % 1 ? 1 : 0);
       for (let i = 0; i < count; i++) {
         const j = (): number => (Math.random() - 0.5) * 1.6;
-        this.dust.emit(w.cx + j() * 0.1, w.cy + 0.04, w.cz + j() * 0.1, -sim.vx * 0.25 + j(), 0.6 + Math.random() * 1.3, -sim.vz * 0.25 + j(), col, 0.1 + Math.random() * 0.12, 0.45 + Math.random() * 0.5);
+        this.dust.emit(w.cx + j() * 0.1, w.cy + 0.04, w.cz + j() * 0.1, -sim.vx * 0.25 + j(), 0.6 + Math.random() * 1.3, -sim.vz * 0.25 + j(), col, 0.045 + Math.random() * 0.075, 0.4 + Math.random() * 0.5);
       }
     }
   }
@@ -556,10 +560,10 @@ export class Game {
       cam.lookAt(this.camLook);
       cam.fov += (78 + Math.min(14, sim.speed * 0.8) - cam.fov) * Math.min(1, dt * 4);
     } else {
-      const dist = 5.3 + Math.min(2.2, sim.speed * 0.1);
+      const dist = 3.7 + Math.min(1.3, sim.speed * 0.07);
       const target = this.v3.copy(focus).addScaledVector(this.camDir, -dist);
-      target.y += 1.7;
-      const ground = world.heightAt(target.x, target.z) + 0.9;
+      target.y += 1.15;
+      const ground = world.heightAt(target.x, target.z) + 0.75;
       if (target.y < ground) target.y = ground;
       if (this.camSnap) this.camPos.copy(target);
       else {

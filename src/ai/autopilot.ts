@@ -23,7 +23,7 @@ export class Autopilot {
     this.profile = new Float64Array(n);
     for (let i = 0; i < n; i++) {
       const k = Math.abs(track.curvatureAt(i));
-      const rough = track.roughAt(i) > 0.03 ? 0.75 : 1;
+      const rough = track.roughAt(i) > 0.06 ? 0.58 : track.roughAt(i) > 0.02 ? 0.68 : track.widthAt(i) < 0.62 ? 0.62 : track.widthAt(i) < 1 ? 0.85 : 1;
       this.profile[i] = Math.min(maxSpeed * rough, Math.sqrt(latAccel / Math.max(k, 1e-4)));
     }
     for (let i = n - 2; i >= 0; i--) {

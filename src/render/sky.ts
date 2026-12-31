@@ -71,21 +71,20 @@ export class Sky {
     this.environment = pmrem.fromScene(env, 0.02, 0.1, 100).texture;
     pmrem.dispose();
 
-    this.group.add(dome, this.range(theme, 3300, 520, 0.5, 11, -2), this.range(theme, 2500, 250, 0.22, 29, -1));
+    this.group.add(dome, this.range(theme, 3300, 520, 0.5, 11, -2), this.range(theme, 2500, 250, 0.2, 29, -1.5), this.range(theme, 1500, 110, 0.42, 47, -1, -150), this.range(theme, 1100, 90, 0.3, 83, -0.5, -210));
   }
 
   /** One ring of ridgelines, shaded by facing and fading into haze at its foot. */
-  private range(theme: Theme, radius: number, height: number, haze: number, seed: number, order: number): THREE.Mesh {
+  private range(theme: Theme, radius: number, height: number, haze: number, seed: number, order: number, sink = 0): THREE.Mesh {
     const seg = 420;
     const rows = 9;
     const pos: number[] = [];
-    const col: number[] = [];
+    const ang: number[] = [];
+    const lit: number[] = [];
     const idx: number[] = [];
     const fog = new THREE.Color(theme.skyHorizon).lerp(new THREE.Color(theme.fog), 0.5);
     const base = new THREE.Color(theme.farMountains);
-    const snow = new THREE.Color(0xe9edf2);
     const lightA = Math.atan2(theme.sunDir[2], theme.sunDir[0]);
-    const c = new THREE.Color();
     const ridge = (a: number): number => {
       const x = Math.cos(a);
       const z = Math.sin(a);
@@ -99,16 +98,11 @@ export class Sky {
       const side = Math.sin(lightA - a) * slope * 9;
       for (let r = 0; r < rows; r++) {
         const t = r / (rows - 1);
-        const y = -240 + (h + 240) * t;
+        const y = -400 + (h + 400) * t;
         const jag = 1 + 0.03 * vnoise(a * 60, t * 7, seed);
         pos.push(Math.cos(a) * radius * jag, y, Math.sin(a) * radius * jag);
-        const tex = 0.5 * vnoise(a * 90 + t * 5, t * 9, seed + 9) + 0.5 * vnoise(a * 210, t * 16, seed + 5);
-        c.copy(base).multiplyScalar(0.9 + 0.35 * tex + 0.25 * Math.max(-1, Math.min(1, side)));
-        const line = y / height + 0.22 * tex;
-        if (line > 1.05 - theme.snow * 0.7) c.lerp(snow, 0.75);
-        const lift = Math.max(0, Math.min(1, y / (height * 0.9)));
-        c.lerp(fog, Math.min(1, haze + (1 - haze) * (1 - lift) ** 1.6));
-        col.push(c.r, c.g, c.b);
+        ang.push(a, t);
+        lit.push(Math.max(-1, Math.min(1, side)));
         if (i < seg && r < rows - 1) {
           const k = i * rows + r;
           idx.push(k, k + 1, k + rows, k + 1, k + rows + 1, k + rows);
@@ -117,9 +111,41 @@ export class Sky {
     }
     const geo = new THREE.BufferGeometry();
     geo.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
-    geo.setAttribute('color', new THREE.Float32BufferAttribute(col, 3));
+    geo.setAttribute('ang', new THREE.Float32BufferAttribute(ang, 2));
+    geo.setAttribute('lit', new THREE.Float32BufferAttribute(lit, 1));
     geo.setIndex(idx);
-    const mesh = new THREE.Mesh(geo, new THREE.MeshBasicMaterial({ vertexColors: true, fog: false, side: THREE.DoubleSide, depthWrite: false }));
+    const mat = new THREE.ShaderMaterial({
+      side: THREE.DoubleSide,
+      depthWrite: false,
+      fog: false,
+      uniforms: {
+        fogC: { value: fog },
+        base: { value: sink ? new THREE.Color(theme.foliage[0]).multiplyScalar(0.13) : base },
+        sun: { value: new THREE.Color(theme.sunColor) },
+        snowLine: { value: sink ? 9 : 1.12 - theme.snow },
+        haze: { value: haze },
+        height: { value: height },
+        seed: { value: seed },
+      },
+      vertexShader: 'attribute vec2 ang; attribute float lit; varying vec2 vA; varying float vLit; varying float vY; void main(){ vA = ang; vLit = lit; vY = position.y; gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0); }',
+      fragmentShader: `uniform vec3 fogC, base, sun; uniform float snowLine, haze, height, seed; varying vec2 vA; varying float vLit; varying float vY;
+        ${NOISE}
+        void main(){
+          vec2 p = vec2(vA.x * 26.0 + seed, vA.y * 3.2);
+          // Slanted gullies running down from the crest.
+          float g = fbm2(vec2(p.x * 1.3 + p.y * 0.9, p.y * 0.8)) - 0.5;
+          float f = fbm2(p * 5.0) - 0.5;
+          float light = clamp(0.55 + vLit * 0.35 + g * 1.5 + f * 0.6, 0.0, 1.2);
+          vec3 c = base * mix(0.45, 1.25, light) * mix(vec3(0.85, 0.95, 1.1), sun, light * 0.6);
+          float lift = vY / height;
+          float sn = smoothstep(-0.05, 0.07, lift - snowLine + f * 0.55 + g * 0.6);
+          c = mix(c, mix(vec3(0.42, 0.5, 0.63), mix(vec3(0.9), sun, 0.5), light), sn);
+          float h = haze + (1.0 - haze) * pow(1.0 - clamp(lift / 0.7 + 0.35, 0.0, 1.0), 1.6);
+          gl_FragColor = vec4(mix(c, fogC, clamp(h, 0.0, 1.0)), 1.0);
+        }`,
+    });
+    const mesh = new THREE.Mesh(geo, mat);
+    mesh.position.y = sink;
     mesh.renderOrder = order;
     mesh.frustumCulled = false;
     return mesh;

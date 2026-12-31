@@ -121,9 +121,9 @@ export class Painter {
     let tone = 0.88 + 0.2 * vnoise(x * 0.3, z * 0.3, 4);
     if (withTrail && near) {
       const hw = track.widthAt(L.s);
-      const ragged = 0.32 * vnoise(x * 0.9, z * 0.9, 12) + 0.18 * vnoise(x * 2.6, z * 2.6, 13);
-      const on = 1 - smoothstep(hw - 0.35 + ragged, hw + 0.4 + ragged, L.d);
-      const shoulder = 1 - smoothstep(hw + 0.2 + ragged, hw + 2.4 + ragged * 2, L.d);
+      const ragged = 0.24 * vnoise(x * 0.9, z * 0.9, 12) + 0.14 * vnoise(x * 2.6, z * 2.6, 13);
+      const on = 1 - smoothstep(hw - 0.25 + ragged, hw + 0.22 + ragged, L.d);
+      const shoulder = 1 - smoothstep(hw + 0.2 + ragged, hw + 0.95 + ragged * 1.6, L.d);
       const keep = 1 - Math.max(on, shoulder * 0.62);
       litter *= keep;
       turf *= keep;
@@ -138,19 +138,24 @@ export class Painter {
           litter += 0.5 * on * (1 - r);
           dirt *= 1 - 0.35 * on;
         } else {
-          const st = Math.max(stoneField(x, z, 0.85, 31), 0.6 * stoneField(x, z, 0.37, 47));
-          const m = smoothstep(0.08, 0.3, st) * (1 - smoothstep(hw + 0.6, hw + 1.6, L.d));
+          const st = Math.max(1.5 * stoneField(x, z, 1.6, 23), stoneField(x, z, 0.8, 31), 0.55 * stoneField(x, z, 0.4, 47));
+          const m = smoothstep(0.16, 0.42, st) * (1 - smoothstep(hw + 0.6, hw + 1.6, L.d));
           rock = Math.max(rock, m);
           dirt *= 1 - m;
-          tone *= 0.8 + 0.35 * m;
+          // Damp, shaded gaps between sunlit stone tops.
+          tone *= 0.55 + 0.6 * smoothstep(0.05, 0.6, st) + 0.12 * vnoise(x * 1.1, z * 1.1, 52);
         }
+      }
+      if (kind === 'rock' && rough <= 0.005) {
+        rock = Math.max(rock, on * 0.95);
+        dirt *= 1 - 0.8 * on;
       }
       if (kind === 'loose') {
         rock += 0.3 * on * smoothstep(0.1, 0.5, vnoise(x * 2.1, z * 2.1, 71));
         tone *= 1 + 0.1 * on;
       }
       // The ridden line is packed and darker, with dust thrown to the edges.
-      const line = 1 - smoothstep(0.15, 0.75, Math.abs(L.t + 0.35 * vnoise(L.s / 7, 2.2, 90)));
+      const line = 1 - smoothstep(0.1, 0.5, Math.abs(L.t + 0.35 * vnoise(L.s / 7, 2.2, 90)));
       tone *= 1 - 0.17 * line * on + 0.07 * on * smoothstep(0.6, 1, L.d / hw);
       const gully = track.gullyAt(L.s);
       if (gully > 0.2 && L.d > hw) {

@@ -75,7 +75,7 @@ export function stoneField(x: number, z: number, cell: number, seed: number): nu
       const cx = ix + a;
       const cz = iz + b;
       const size = hash2(cx, cz, seed + 3);
-      if (size < 0.18) continue;
+      if (size < 0.3) continue;
       const dx = gx - (cx + 0.2 + 0.6 * hash2(cx, cz, seed));
       const dz = gz - (cz + 0.2 + 0.6 * hash2(cx, cz, seed + 1));
       // Stretch each stone in its own direction.
@@ -85,7 +85,7 @@ export function stoneField(x: number, z: number, cell: number, seed: number): nu
       const u = (dx * c + dz * s) / (0.36 + 0.3 * size);
       const v = (-dx * s + dz * c) / (0.26 + 0.24 * size);
       const q = u * u + v * v;
-      if (q < 1) h = Math.max(h, (0.35 + 0.65 * size) * (1 - q * q) * (1 + 0.25 * u));
+      if (q < 1) h = Math.max(h, (0.35 + 0.65 * size) * Math.min(1, 1.75 * (1 - q)) * (0.92 + 0.3 * u + 0.12 * v));
     }
   }
   return h;
