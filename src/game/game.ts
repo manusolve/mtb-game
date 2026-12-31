@@ -3,16 +3,22 @@ import { Autopilot } from '../ai/autopilot';
 import { GameAudio } from '../audio/audio';
 import { Input } from '../input/input';
 import { BikeSim, type Controls, neutralControls } from '../physics/bike';
+import { J } from '../physics/pose';
 import { BikeModel } from '../render/bikeModel';
+import { Garage } from '../render/garage';
+import { RiderModel } from '../render/riderModel';
 import { Dust } from '../render/particles';
 import { Post } from '../render/post';
 import { Scenery } from '../render/scenery';
 import { Sky } from '../render/sky';
 import { TerrainMeshes } from '../render/terrain';
 import { Vegetation, windTime } from '../render/vegetation';
-import { type LevelRecord, Ui, loadRecord, saveRecord } from '../ui/ui';
+import { GaragePanel } from '../ui/garagePanel';
+import { type LevelRecord, loadBikeId, loadBuild, loadRecord, saveRecord } from '../ui/records';
+import { Ui } from '../ui/ui';
 import { LEVELS } from '../world/levels';
 import { World } from '../world/world';
+import { CrashCam } from './crashCam';
 
 const DT = 1 / 240;
 const MAX_FRAME = 1 / 20;
@@ -51,9 +57,16 @@ export class Game {
   private active = -1;
   private input = new Input();
   private audio = new GameAudio();
-  private ui = new Ui(LEVELS);
+  private panel = new GaragePanel(loadBuild(loadBikeId()));
+  private ui = new Ui(LEVELS, this.panel);
+  private garage: Garage;
+  private inGarage = false;
+  private crashCam = new CrashCam();
   private sim: BikeSim;
-  private model = new BikeModel();
+  private model: BikeModel;
+  private rider: RiderModel;
+  private crank = Math.PI / 2;
+  private lastCrank = 0;
   private dust = new Dust();
   private state: State = 'loading';
   private paused = false;
@@ -69,7 +82,6 @@ export class Game {
   private nextCp = 0;
   private splits: number[] = [];
   private record: LevelRecord | null = null;
-  private crashTimer = 0;
   private offTimer = 0;
   private finishTimer = 0;
   private loc = { s: 0, t: 0, d: 0 };
@@ -114,7 +126,10 @@ export class Game {
     this.sun.shadow.normalBias = 0.04;
     this.sun.shadow.radius = 2;
     this.scene.add(this.sun, this.sun.target);
-    this.scene.add(this.model.bike, this.model.rider, this.dust.points);
+    this.model = new BikeModel(this.panel.build);
+    this.rider = new RiderModel(this.panel.build);
+    this.garage = new Garage(this.renderer, this.model);
+    this.scene.add(this.model.group, this.rider.group, this.dust.points);
 
     // Placeholder terrain until a level is loaded.
     this.sim = new BikeSim({
@@ -125,7 +140,8 @@ export class Game {
         o.z = 0;
       },
       surfaceAt: () => ({ kind: 'hardpack', mu: 0.9, rr: 0.014 }),
-    });
+    }, this.model.spec);
+    this.wireGarage(canvas);
 
     window.addEventListener('resize', () => this.resize());
     this.resize();
@@ -200,9 +216,12 @@ export class Game {
     this.renderer.setSize(w, h, false);
     const px = this.renderer.getDrawingBufferSize(new THREE.Vector2());
     this.post.resize(px.x, px.y);
-    this.post.bloom = this.quality > 0;
+    this.post.useAo = this.quality > 1;
+    this.post.useGlow = this.quality > 0;
     this.camera.aspect = w / h;
     this.camera.updateProjectionMatrix();
+    this.garage.inset = Math.min(0.6, (440 + 0.042 * w) / w);
+    this.garage.resize(w / h);
     this.dust.setViewportHeight(h);
   }
 
@@ -213,7 +232,7 @@ export class Game {
     const v = this.visuals[i];
     v.group.visible = true;
     const th = v.world.level.theme;
-    this.scene.fog = new THREE.FogExp2(th.fog, th.haze);
+    this.post.setTheme(th);
     this.scene.environment = v.sky.environment;
     this.scene.environmentIntensity = th.ambient;
     this.exposure = th.exposure;
@@ -233,7 +252,7 @@ export class Game {
     this.state = 'menu';
     this.blurSpeed = 0;
     this.paused = false;
-    this.model.bike.visible = this.model.rider.visible = false;
+    this.model.group.visible = this.rider.group.visible = false;
     this.dust.clear();
     this.input.clearActions();
     this.setLevel(Math.max(0, this.active));
@@ -258,8 +277,9 @@ export class Game {
     this.setLevel(i);
     const track = this.world.track;
     this.record = loadRecord(LEVELS[i].id);
-    this.model.bike.visible = this.model.rider.visible = true;
-    this.model.setFirstPerson(this.firstPerson);
+    this.leaveGarage();
+    this.model.group.visible = this.rider.group.visible = true;
+    this.rider.setFirstPerson(this.firstPerson);
     this.placeAt(0, 0);
     this.state = 'countdown';
     this.paused = false;
@@ -270,7 +290,6 @@ export class Game {
     this.topSpeed = 0;
     this.nextCp = 0;
     this.splits = [];
-    this.crashTimer = 0;
     this.offTimer = 0;
     this.dust.clear();
     this.input.clearActions();
@@ -290,8 +309,9 @@ export class Game {
     const track = this.world.track;
     const cp = this.nextCp > 0 ? track.checkpoints[this.nextCp - 1] : 0;
     this.placeAt(cp + (this.nextCp > 0 ? 2 : 0), this.nextCp > 0 ? 4 : 0);
-    this.crashTimer = 0;
     this.offTimer = 0;
+    this.ui.crash(false);
+    this.rider.setFirstPerson(this.firstPerson);
     if (this.autopilot) this.autopilot.s = this.progress;
   }
 
@@ -303,19 +323,26 @@ export class Game {
 
     if (this.state === 'menu') {
       this.ui.navigate(this.input);
-      this.updateMenuCamera(dt);
+      if (this.inGarage) {
+        this.garage.spin(this.input.look.x, this.input.look.y, dt);
+        this.garage.update(dt);
+        this.audio.update(this.sim, false);
+      } else this.updateMenuCamera(dt);
     } else if (this.state !== 'loading') {
       this.updateRide(dt);
     }
     windTime.value += dt;
-    if (this.active >= 0) {
+    if (this.active >= 0 && !this.inGarage) {
       const v = this.visuals[this.active];
       v.sky.update(this.camera);
       const detail = [0.45, 0.65, 0.85, 1][this.quality];
       v.plants.update(this.camera.position, detail);
       v.scenery.update(this.camera.position, detail);
     }
-    if (!this.skipDraw) this.post.render(this.scene, this.camera, this.exposure, this.blurSpeed, windTime.value);
+    if (!this.skipDraw) {
+      if (this.inGarage) this.post.render(this.garage.scene, this.garage.camera, { exposure: 1.05, speed: 0, time: windTime.value });
+      else this.post.render(this.scene, this.camera, { exposure: this.exposure, speed: this.blurSpeed, time: windTime.value });
+    }
     this.adaptQuality(dt);
   }
 
@@ -337,7 +364,8 @@ export class Game {
     }
   }
 
-  private updateRide(dt: number): void {
+  private updateRide(real: number): void {
+    let dt = real;
     const input = this.input;
     if (input.take('pause')) {
       if (this.state === 'finished') this.toMenu();
@@ -360,13 +388,17 @@ export class Game {
       }
       if (input.take('camera')) {
         this.firstPerson = !this.firstPerson;
-        this.model.setFirstPerson(this.firstPerson);
+        this.rider.setFirstPerson(this.firstPerson && !this.sim.crashed);
         this.camSnap = true;
       }
     }
 
     const sim = this.sim;
     const c = this.controls;
+    if (sim.crashed && this.state === 'riding') {
+      dt *= this.crashCam.timeScale;
+      if (this.crashCam.elapsed > 0.35 && (input.take('reset') || input.take('confirm'))) this.respawn();
+    }
     if (this.state === 'countdown') {
       this.countdown -= dt;
       const label = this.countdown > 0.3 ? String(Math.ceil(this.countdown - 0.3)) : 'Go';
@@ -412,12 +444,108 @@ export class Game {
     this.trackProgress(dt);
     this.emitDust(dt);
     this.dust.update(dt);
-    this.model.update(sim, this.renderPos, this.renderQ, dt);
+    this.animate(dt);
     this.blurSpeed += ((sim.crashed ? 0 : Math.max(0, Math.min(1, (sim.speed - 6) / 12))) - this.blurSpeed) * Math.min(1, dt * 4);
-    this.updateChaseCamera(dt);
+    if (sim.crashed && this.state === 'riding') this.updateCrash(real);
+    else this.updateChaseCamera(dt);
     this.audio.update(sim, true);
     this.topSpeed = Math.max(this.topSpeed, sim.crashed ? 0 : sim.speed);
-    this.ui.hud(dt, this.time, sim.speed);
+    this.ui.hud(real, this.time, sim.speed);
+  }
+
+  /** Pose the bike and rider from the simulation. */
+  private animate(dt: number): void {
+    const sim = this.sim;
+    // Cranks follow the pedalling, then drift back to level.
+    const d = sim.crank - this.lastCrank;
+    this.lastCrank = sim.crank;
+    if (d > 0) this.crank += d;
+    else if (!sim.crashed) {
+      const level = Math.round((this.crank - Math.PI / 2) / Math.PI) * Math.PI + Math.PI / 2;
+      this.crank += (level - this.crank) * Math.min(1, dt * 6);
+    }
+    if (!sim.crashed) sim.crankPose = this.crank;
+    this.model.group.position.copy(this.renderPos);
+    this.model.group.quaternion.copy(this.renderQ);
+    this.model.poseFrom(sim, this.crank);
+    if (sim.crashed) this.rider.crash(sim.ragdoll.pos);
+    else this.rider.ride(sim, this.crank, this.renderPos, this.renderQ);
+  }
+
+  private updateCrash(real: number): void {
+    const doll = this.sim.ragdoll;
+    if (doll.hit > 2) {
+      this.audio.land(Math.min(9, doll.hit));
+      this.input.rumble(Math.min(1, doll.hit / 9), 120);
+      this.shake = Math.max(this.shake, Math.min(1, doll.hit / 8));
+      const p = doll.pos[J.hip];
+      this.burst(p.x, this.world.heightAt(p.x, p.z), p.z, Math.round(4 + doll.hit * 3), 0.8 + doll.hit * 0.15);
+      doll.hit = 0;
+    }
+    this.shake = Math.max(0, this.shake - real * 3);
+    const done = this.crashCam.update(real, this.sim, this.world, this.camera, this.shake);
+    this.placeSun(this.crashCam.target);
+    if (done) this.respawn();
+  }
+
+  // --- Garage ----------------------------------------------------------------------------
+
+  private wireGarage(canvas: HTMLCanvasElement): void {
+    this.panel.onBuild = (rebuild) => {
+      if (rebuild) this.model.setBuild(this.panel.build);
+      else {
+        this.model.repaint(this.panel.build);
+        this.model.setNumberColour(this.panel.build.paint.number);
+      }
+      this.rider.setBuild(this.panel.build);
+      if (rebuild) this.sim.setSpec(this.model.spec);
+    };
+    this.panel.onTab = (t) => (this.garage.view = t);
+    this.panel.onPush = () => this.garage.push();
+    this.ui.onPage = (p) => {
+      if (p === 'garage') this.enterGarage();
+      else this.leaveGarage();
+    };
+    let down: { x: number; y: number; moved: number } | null = null;
+    canvas.addEventListener('pointerdown', (e) => {
+      if (!this.inGarage) return;
+      down = { x: e.clientX, y: e.clientY, moved: 0 };
+      canvas.setPointerCapture(e.pointerId);
+    });
+    canvas.addEventListener('pointermove', (e) => {
+      if (!down || !this.inGarage) return;
+      const dx = e.clientX - down.x;
+      const dy = e.clientY - down.y;
+      down.moved += Math.abs(dx) + Math.abs(dy);
+      down.x = e.clientX;
+      down.y = e.clientY;
+      if (down.moved > 4) this.garage.drag(dx, dy);
+    });
+    canvas.addEventListener('pointerup', (e) => {
+      if (down && down.moved <= 4 && this.inGarage) {
+        const part = this.garage.pick((e.clientX / window.innerWidth) * 2 - 1, 1 - (e.clientY / window.innerHeight) * 2);
+        if (part) this.panel.select(part);
+      }
+      down = null;
+    });
+    canvas.addEventListener('wheel', (e) => this.inGarage && this.garage.zoom(e.deltaY), { passive: true });
+  }
+
+  private enterGarage(): void {
+    if (this.inGarage) return;
+    this.inGarage = true;
+    this.model.group.visible = true;
+    this.garage.enter();
+    this.post.setAtmosphere(0);
+  }
+
+  private leaveGarage(): void {
+    if (!this.inGarage) return;
+    this.inGarage = false;
+    this.scene.add(this.model.group);
+    this.model.group.visible = false;
+    if (this.active >= 0) this.post.setTheme(this.world.level.theme);
+    this.camSnap = true;
   }
 
   private handleEvents(): void {
@@ -436,11 +564,14 @@ export class Game {
         this.audio.crash();
         this.input.rumble(1, 400);
         this.shake = 1;
-        this.crashTimer = 2.3;
         if (this.state === 'riding') {
+          this.crashCam.start(sim, this.world);
+          this.rider.setFirstPerson(false);
+          this.ui.crash(true);
+          this.input.clearActions();
           this.crashes++;
           const why = { fall: 'Went down', impact: 'Landed too hard', tree: 'Hit a tree', out: 'Off the trail' }[e.reason];
-          this.ui.toast(why, 'Back to the last split', 2);
+          this.ui.toast(why, '', 2.2);
         }
       }
     }
@@ -453,11 +584,7 @@ export class Game {
     const located = track.locate(sim.px, sim.pz, this.loc);
     if (located && Math.abs(this.loc.s - this.progress) < 40) this.progress = this.loc.s;
 
-    if (sim.crashed) {
-      this.crashTimer -= dt;
-      if (this.crashTimer <= 0 && this.state !== 'finished') this.respawn();
-      return;
-    }
+    if (sim.crashed) return;
     if (this.state !== 'riding') return;
 
     // Riding off into the woods ends the attempt at this section.
@@ -493,7 +620,6 @@ export class Game {
       topSpeed: this.topSpeed,
       splits: this.splits,
       bestSplits: prev ? prev.splits : [],
-      hasNext: this.active < LEVELS.length - 1,
     });
     if (isBest && !this.demo) saveRecord(level.id, { best: this.time, splits: [...this.splits] });
     this.input.clearActions();
@@ -532,7 +658,7 @@ export class Game {
     const cam = this.camera;
     const world = this.world;
     const focus = this.v1;
-    if (sim.crashed) focus.set(sim.ragdoll.x, sim.ragdoll.y, sim.ragdoll.z);
+    if (sim.crashed) focus.copy(sim.ragdoll.pos[J.hip]);
     else focus.copy(this.renderPos).addScaledVector(this.v2.set(0, 1, 0), 0.75);
 
     // Heading: follow the direction of travel so whips and slides read on screen.
@@ -550,7 +676,7 @@ export class Game {
     const sh = this.shake * 0.09 + rough;
 
     if (this.firstPerson && !sim.crashed) {
-      const head = this.model.headWorld(this.v3);
+      const head = this.rider.headWorld(this.v3);
       cam.position.copy(head).addScaledVector(this.camDir, 0.12);
       cam.position.y += 0.08;
       const pitch = Math.atan2(sim.vy, Math.max(vh, 2)) * 0.6;

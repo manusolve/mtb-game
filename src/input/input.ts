@@ -1,6 +1,6 @@
 import { type Controls, neutralControls } from '../physics/bike';
 
-export type Action = 'pause' | 'reset' | 'restart' | 'camera' | 'mute' | 'confirm' | 'back' | 'up' | 'down' | 'left' | 'right';
+export type Action = 'pause' | 'reset' | 'restart' | 'camera' | 'mute' | 'confirm' | 'back' | 'up' | 'down' | 'left' | 'right' | 'tabPrev' | 'tabNext';
 
 const KEY_ACTIONS: Record<string, Action> = {
   Escape: 'pause',
@@ -14,6 +14,8 @@ const KEY_ACTIONS: Record<string, Action> = {
   ArrowDown: 'down',
   ArrowLeft: 'left',
   ArrowRight: 'right',
+  KeyQ: 'tabPrev',
+  KeyE: 'tabNext',
   KeyW: 'up',
   KeyS: 'down',
   KeyA: 'left',
@@ -28,6 +30,8 @@ const PAD_ACTIONS: [number, Action][] = [
   [12, 'camera'],
   [0, 'confirm'],
   [1, 'back'],
+  [4, 'tabPrev'],
+  [5, 'tabNext'],
   [12, 'up'],
   [13, 'down'],
   [14, 'left'],
@@ -51,6 +55,8 @@ export class Input {
   readonly controls: Controls = neutralControls();
   device: 'keyboard' | 'gamepad' = 'keyboard';
   gamepadName = '';
+  /** Raw right stick, for turning the bike round in the garage. */
+  look = { x: 0, y: 0 };
   private keys = new Set<string>();
   private actions = new Set<Action>();
   private padPrev: boolean[] = [];
@@ -65,6 +71,8 @@ export class Input {
 
   constructor() {
     window.addEventListener('keydown', (e) => {
+      // Leave typing alone.
+      if (e.target instanceof HTMLInputElement && e.target.type === 'text' && e.code !== 'Enter' && e.code !== 'Escape') return;
       if (e.repeat) {
         if (e.code === 'Space' || e.code.startsWith('Arrow')) e.preventDefault();
         return;
@@ -126,6 +134,7 @@ export class Input {
     let pumpAxis = 0;
 
     const p = this.pad();
+    this.look.x = this.look.y = 0;
     if (p) {
       this.gamepadName = p.id;
       const b = (i: number): number => p.buttons[i]?.value ?? 0;
@@ -133,6 +142,8 @@ export class Input {
       const ly = deadzone(p.axes[1]);
       const rx = deadzone(p.axes[2]);
       const ry = deadzone(p.axes[3], 0.2);
+      this.look.x = rx;
+      this.look.y = ry;
       const active = lx !== 0 || ly !== 0 || rx !== 0 || ry !== 0 || p.buttons.some((x) => x.pressed);
       if (active) this.device = 'gamepad';
       if (this.device === 'gamepad') {

@@ -10,78 +10,100 @@
   <body>
     <canvas id="game"></canvas>
 
-    <div id="loading" class="screen">
+    <div id="loading" class="cover">
       <p class="wordmark">Fall Line</p>
       <p class="quiet" id="loading-text">Building trails</p>
     </div>
 
-    <aside id="menu" class="sheet hidden">
-      <header>
-        <p class="wordmark">Fall Line</p>
-        <p class="quiet">Downhill mountain biking</p>
+    <div id="menu" class="hidden">
+      <header id="top">
+        <span class="wordmark">Fall Line</span>
+        <nav>
+          <button data-page="ride">Ride</button>
+          <button data-page="garage">Garage</button>
+          <button data-page="controls">Controls</button>
+        </nav>
       </header>
 
-      <section>
-        <h2>Trails</h2>
+      <main id="page-ride" class="page">
         <div id="levels"></div>
-        <p id="level-desc" class="desc"></p>
-      </section>
+        <p id="level-desc" class="body"></p>
+        <div class="row">
+          <button id="go" class="primary">Start run</button>
+          <button id="to-garage" class="plain"></button>
+        </div>
+      </main>
 
-      <section>
-        <h2>Controls <span id="controls-device"></span></h2>
-        <table id="controls-pad" class="keys hidden">
-          <tr><th>Left stick</th><td>Steer. Push or pull to shift weight and pitch in the air</td></tr>
-          <tr><th>RT</th><td>Pedal</td></tr>
-          <tr><th>LT</th><td>Both brakes. X or LB rear only, RB front only</td></tr>
-          <tr><th>Right stick, sideways</th><td>Flick the back end round: whips in the air, slides on dirt</td></tr>
-          <tr><th>Right stick, up/down</th><td>Pump: down to crouch, up to push</td></tr>
-          <tr><th>A</th><td>Hold to crouch, let go to pop</td></tr>
-          <tr><th>Y, Back, Start</th><td>Respawn, restart, pause</td></tr>
-        </table>
-        <table id="controls-keys" class="keys">
-          <tr><th>A D or arrows</th><td>Steer</td></tr>
-          <tr><th>W, S</th><td>Pedal, both brakes. Shift or X for rear brake only</td></tr>
-          <tr><th>Q E</th><td>Flick the back end left or right</td></tr>
-          <tr><th>Space</th><td>Pump: hold to crouch, let go to push or pop</td></tr>
-          <tr><th>I K</th><td>Shift weight forward or back</td></tr>
-          <tr><th>R, Backspace, Esc</th><td>Respawn, restart, pause. C camera, M sound</td></tr>
-        </table>
-      </section>
+      <main id="page-garage" class="page hidden">
+        <nav id="garage-tabs">
+          <button data-tab="bike">Bike</button>
+          <button data-tab="suspension">Suspension</button>
+          <button data-tab="parts">Parts</button>
+          <button data-tab="paint">Paint</button>
+        </nav>
+        <div id="garage-body"></div>
+        <div id="palette" class="hidden">
+          <div class="palette-head"><b id="pal-name"></b><label>Any colour <input type="color" id="pal-custom" /></label></div>
+          <div id="swatches"></div>
+        </div>
+      </main>
 
-      <footer class="quiet" id="menu-hint">Enter to ride</footer>
-    </aside>
+      <main id="page-controls" class="page hidden">
+        <h1 id="controls-device">Keyboard</h1>
+        <dl id="controls-pad" class="hidden">
+          <dt>Left stick</dt><dd>Steer. Forward and back shift your weight, and pitch the bike in the air</dd>
+          <dt>Right trigger</dt><dd>Pedal</dd>
+          <dt>Left trigger</dt><dd>Brake. X or LB for rear only, RB for front only</dd>
+          <dt>Right stick, sideways</dt><dd>Flick the back end round. Whips in the air, slides on the ground</dd>
+          <dt>Right stick, up and down</dt><dd>Pump. Down to crouch, up to push</dd>
+          <dt>A</dt><dd>Hold to crouch, let go to hop</dd>
+          <dt>Y</dt><dd>Back to the last split</dd>
+          <dt>Back, Start</dt><dd>Restart, pause</dd>
+        </dl>
+        <dl id="controls-keys">
+          <dt>A D or arrows</dt><dd>Steer</dd>
+          <dt>W</dt><dd>Pedal</dd>
+          <dt>S</dt><dd>Brake. Shift or X for rear only</dd>
+          <dt>Q E</dt><dd>Flick the back end round. Whips in the air, slides on the ground</dd>
+          <dt>Space</dt><dd>Hold to crouch, let go to pump or hop</dd>
+          <dt>I K</dt><dd>Shift weight forward and back</dd>
+          <dt>R</dt><dd>Back to the last split</dd>
+          <dt>Backspace, Esc</dt><dd>Restart, pause</dd>
+          <dt>C, M</dt><dd>Camera, sound</dd>
+        </dl>
+      </main>
+
+      <aside id="spec" class="hidden"></aside>
+    </div>
 
     <div id="hud" class="hidden">
-      <div class="hud-time">
-        <div id="hud-time">0:00.00</div>
-        <div id="hud-split"></div>
-      </div>
-      <div class="hud-best"><span>Best</span> <b id="hud-best"></b></div>
-      <div class="hud-speed"><b id="hud-speed">0</b> km/h</div>
+      <div class="hud-tl"><div id="hud-time">0:00.00</div><div id="hud-split"></div></div>
+      <div class="hud-tr"><span>Best</span> <b id="hud-best"></b></div>
+      <div class="hud-bl"><b id="hud-speed">0</b> km/h</div>
       <div id="hud-toast"></div>
+      <div id="hud-crash" class="hidden"></div>
     </div>
-
     <div id="countdown" class="hidden"></div>
 
-    <div id="pause" class="screen dim hidden">
-      <div class="sheet card">
-        <h2>Paused</h2>
+    <div id="pause" class="cover dim hidden">
+      <div class="card">
+        <h1>Paused</h1>
         <button data-act="resume">Resume</button>
         <button data-act="restart">Restart run</button>
-        <button data-act="menu">Back to trails</button>
+        <button data-act="menu">Leave trail</button>
       </div>
     </div>
 
-    <div id="finish" class="screen dim hidden">
-      <div class="sheet card">
-        <h2 id="fin-title"></h2>
+    <div id="finish" class="cover dim hidden">
+      <div class="card">
+        <p class="quiet" id="fin-title"></p>
         <p class="fin-time" id="fin-time"></p>
-        <p class="quiet" id="fin-medal"></p>
-        <p class="quiet" id="fin-detail"></p>
-        <table id="fin-splits" class="keys"></table>
+        <p class="body" id="fin-medal"></p>
+        <p class="body" id="fin-detail"></p>
+        <table id="fin-splits"></table>
         <button data-act="restart">Ride again</button>
         <button data-act="next">Next trail</button>
-        <button data-act="menu">Back to trails</button>
+        <button data-act="menu">Leave trail</button>
       </div>
     </div>
 

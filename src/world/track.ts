@@ -661,6 +661,11 @@ export class Track {
     return this.arr(this.rough, s);
   }
 
+  /** Cross slope at s, positive rising to the left. */
+  camberAt(s: number): number {
+    return this.arr(this.camber, s);
+  }
+
   chopAt(s: number): number {
     return this.arr(this.chop, s);
   }
@@ -705,6 +710,8 @@ export class Track {
       if (this.surfaceKindAtS(s) === 'roots') h += r * 1.9 * rootField(x, z, 31);
       else h += r * this.lineEase(s, t) * Math.max(2.1 * stoneField(x, z, 1.6, 23), 1.35 * stoneField(x, z, 0.8, 31), 0.6 * stoneField(x, z, 0.4, 47));
     }
+    // Bedrock is never flat.
+    else if (this.surfaceKindAtS(s) === 'rock') h += 0.05 * fbm(x * 1.4, z * 1.4, 3, 63) + 0.04 * stoneField(x, z, 0.8, 31);
     const chop = this.arr(this.chop, s);
     if (chop > 0.01) {
       const line = 1 - smoothstep(0.5, 1.3, Math.abs(t));

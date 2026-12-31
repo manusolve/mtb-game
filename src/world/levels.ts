@@ -140,11 +140,12 @@ function blackRidge(): Track {
   ]);
   b.checkpoint();
   // Into the dark: off-camber roots between trunks.
-  b.forest(1).width(0.55).surface('roots').rough(0.06).camber(0.14);
-  b.turn(66, 13, 0).straight(56, [], 1 / 17);
+  b.forest(1).width(0.8).surface('loose').straight(14);
+  b.width(0.75).turn(66, 14, 0.45);
+  b.width(0.7).straight(10).surface('roots').rough(0.045).camber(0.08).straight(50, [], 1 / 26);
   b.camber(0).rough(0).surface('loose').turn(-134, 6, 0.6);
   b.straight(18).turn(126, 6, 0.6).straight(15).turn(-116, 6, 0.6);
-  b.width(0.55).bridge(17, 2.4, 0.55);
+  b.width(0.8).straight(12).bridge(17, 2.4, 0.65);
   b.checkpoint();
   // The gap, compression, straight into the steepest garden.
   b.surface('hardpack').width(1.3).turn(46, 13, 0.7);
@@ -157,8 +158,8 @@ function blackRidge(): Track {
   b.checkpoint();
   b.width(0.6).surface('roots').rough(0.055).straight(36, [[8, steps(4, 0.36, 4.5)]], 1 / 18);
   b.rough(0).surface('loose').width(0.9).turn(104, 7.5, 0.7);
-  b.straight(40, [[8, drop(2.2, 13, true)]]);
-  b.turn(-50, 14, 0.6);
+  b.straight(54, [[8, drop(2.2, 13, true)]]);
+  b.width(1.3).turn(-50, 20, 1);
   // Out of the woods and into the arena.
   b.forest(0.12).surface('hardpack').width(1.6);
   b.straight(84, [
@@ -182,23 +183,23 @@ export const LEVELS: LevelDef[] = [
       skyHorizon: 0xc6dcea,
       clouds: 0.42,
       fog: 0xb4cbd8,
-      haze: 0.0042,
+      haze: 0.0048,
       sunColor: 0xfff0d8,
-      sunIntensity: 4.4,
-      sunDir: [0.5, 0.72, -0.35],
+      sunIntensity: 6,
+      sunDir: [0.42, 0.56, 0.62],
       ambient: 1.35,
-      exposure: 0.95,
+      exposure: 1.2,
       dirt: 0xe0c09c,
       litter: 0xd8c0a0,
       turf: 0xc4d096,
       rock: 0xc4c4be,
       dust: 0x9a846a,
-      grassiness: 0.72,
+      grassiness: 0.88,
       stoniness: 0.15,
-      grassTint: 0xb9cc86,
+      grassTint: 0xb4bc88,
       hillForest: 0.8,
       speciesMix: 0.62,
-      foliage: [0xa9c08e, 0xe2e8a8],
+      foliage: [0xb4bca0, 0xdcdcaa],
       rockDensity: 0.4,
       farMountains: 0x4c6070,
       snow: 0.35,
@@ -218,10 +219,10 @@ export const LEVELS: LevelDef[] = [
       skyHorizon: 0xf0cfa4,
       clouds: 0.58,
       fog: 0xd9b999,
-      haze: 0.0036,
+      haze: 0.004,
       sunColor: 0xffc68c,
-      sunIntensity: 4.6,
-      sunDir: [-0.66, 0.4, -0.45],
+      sunIntensity: 6.4,
+      sunDir: [-0.55, 0.34, 0.62],
       ambient: 1.25,
       exposure: 0.95,
       dirt: 0xd8ccba,
@@ -231,7 +232,7 @@ export const LEVELS: LevelDef[] = [
       dust: 0xa08c76,
       grassiness: 0.62,
       stoniness: 0.75,
-      grassTint: 0xe6cf92,
+      grassTint: 0xd6c492,
       hillForest: 0.25,
       speciesMix: 0.85,
       foliage: [0xa8b488, 0xe6d79a],

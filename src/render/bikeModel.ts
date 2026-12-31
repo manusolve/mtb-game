@@ -1,544 +1,877 @@
 import * as THREE from 'three';
+import { type BikeDef, type Build, FINISHES, FORKS, type PartId, SHOCKS, bikeById } from '../bike/catalog';
+import { type BikeSpec, OFFSET, specFor } from '../bike/spec';
+import type { BikeSim } from '../physics/bike';
+import { CRANK } from '../physics/pose';
 import { mulberry32 } from '../world/noise';
+import { LINKAGES, Linkage } from './linkage';
+import { V, barrel, box, merge, plate, rod, span, sweep, toothed } from './shapes';
 import { clothTexture } from './textures';
-import { type BikeSim, FORK_AXIS, FRONT_AXLE, REAR_AXLE, SAG_FRONT, SAG_REAR, WHEEL_R } from '../physics/bike';
 
-const Y = new THREE.Vector3(0, 1, 0);
-const tmpDir = new THREE.Vector3();
+type Geo = THREE.BufferGeometry;
 
-/** A cylinder that can be re-aimed between two points every frame. */
-class Tube {
-  readonly mesh: THREE.Mesh;
-  constructor(radius: number | THREE.BufferGeometry, material: THREE.Material, parent: THREE.Object3D, flatten = 1) {
-    this.mesh = new THREE.Mesh(typeof radius === 'number' ? new THREE.CylinderGeometry(radius, radius, 1, 14) : radius, material);
-    this.mesh.scale.x = flatten;
-    this.mesh.castShadow = true;
-    parent.add(this.mesh);
-  }
-  set(a: THREE.Vector3, b: THREE.Vector3): this {
-    tmpDir.subVectors(b, a);
-    const len = tmpDir.length() || 1e-6;
-    this.mesh.position.addVectors(a, b).multiplyScalar(0.5);
-    this.mesh.scale.y = len;
-    this.mesh.quaternion.setFromUnitVectors(Y, tmpDir.divideScalar(len));
-    return this;
-  }
+/** What moves on the bike, in the units the simulation uses. */
+export interface BikePose {
+  rearX: number;
+  frontX: number;
+  rearAngle: number;
+  frontAngle: number;
+  steer: number;
+  crank: number;
 }
 
-/** Unit-length body part along +Y from rings of [position 0..1, half-width x, half-depth z, z offset]. */
-function loft(rings: [number, number, number, number?][], segments = 20): THREE.BufferGeometry {
-  const steps = 18;
-  const pos: number[] = [];
-  const uv: number[] = [];
-  const idx: number[] = [];
-  const at = (t: number, k: 1 | 2 | 3): number => {
-    let i = 0;
-    while (i < rings.length - 2 && t > rings[i + 1][0]) i++;
-    const u = (t - rings[i][0]) / (rings[i + 1][0] - rings[i][0]);
-    const e = u * u * (3 - 2 * u);
-    return (rings[i][k] ?? 0) * (1 - e) + (rings[i + 1][k] ?? 0) * e;
-  };
-  for (let r = 0; r <= steps; r++) {
-    const t = r / steps;
-    for (let j = 0; j <= segments; j++) {
-      const a = (j / segments) * Math.PI * 2;
-      pos.push(Math.sin(a) * at(t, 1), t - 0.5, Math.cos(a) * at(t, 2) + at(t, 3));
-      uv.push(j / segments, t);
-      if (r < steps && j < segments) {
-        const k = r * (segments + 1) + j;
-        idx.push(k, k + 1, k + segments + 1, k + 1, k + segments + 2, k + segments + 1);
+
+function text(draw: string, size: number, colour: string, bg: string | null, w = 512, h = 128): THREE.Texture {
+  return clothTexture(
+    (ctx) => {
+      if (bg) {
+        ctx.fillStyle = bg;
+        ctx.fillRect(0, 0, w, h);
       }
-    }
-  }
-  const g = new THREE.BufferGeometry();
-  g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
-  g.setAttribute('uv', new THREE.Float32BufferAttribute(uv, 2));
-  g.setIndex(idx);
-  g.computeVertexNormals();
-  return g;
-}
-
-/** Cloth with creases and weave; `art` paints the print first. The back is at the centre of the image. */
-function fabric(art: (ctx: CanvasRenderingContext2D, w: number, h: number) => void): THREE.MeshStandardMaterial {
-  const crease = clothTexture(
-    (ctx, w, h) => {
-      ctx.fillStyle = '#808080';
-      ctx.fillRect(0, 0, w, h);
-      const rnd = mulberry32(9);
-      for (let i = 0; i < 90; i++) {
-        const y = rnd() * h;
-        const x = rnd() * w;
-        ctx.strokeStyle = rnd() < 0.5 ? 'rgba(255,255,255,0.16)' : 'rgba(0,0,0,0.18)';
-        ctx.lineWidth = 3 + rnd() * 12;
-        ctx.beginPath();
-        ctx.moveTo(x, y);
-        ctx.quadraticCurveTo(x + 50, y + (rnd() - 0.5) * 60, x + 90 + rnd() * 80, y + (rnd() - 0.5) * 90);
-        ctx.stroke();
-      }
-    },
-    256,
-    256,
-  );
-  return new THREE.MeshStandardMaterial({ map: clothTexture(art, 512, 256), bumpMap: crease, bumpScale: 2.2, roughness: 0.86 });
-}
-
-function v(x: number, y: number, z: number): THREE.Vector3 {
-  return new THREE.Vector3(x, y, z);
-}
-
-function treadTexture(): THREE.Texture {
-  const c = document.createElement('canvas');
-  c.width = 64;
-  c.height = 32;
-  const ctx = c.getContext('2d')!;
-  ctx.fillStyle = '#171717';
-  ctx.fillRect(0, 0, 64, 32);
-  ctx.fillStyle = '#3a3a3a';
-  for (let i = 0; i < 4; i++) {
-    ctx.fillRect(i * 16 + 2, 3, 9, 7);
-    ctx.fillRect(i * 16 + 9, 13, 9, 7);
-    ctx.fillRect(i * 16 + 2, 23, 9, 7);
-  }
-  const tex = new THREE.CanvasTexture(c);
-  tex.wrapS = tex.wrapT = THREE.RepeatWrapping;
-  tex.repeat.set(14, 2);
-  tex.colorSpace = THREE.SRGBColorSpace;
-  return tex;
-}
-
-function buildWheel(mats: Materials): THREE.Group {
-  const g = new THREE.Group();
-  const add = (geo: THREE.BufferGeometry, mat: THREE.Material): THREE.Mesh => {
-    const m = new THREE.Mesh(geo, mat);
-    m.castShadow = true;
-    g.add(m);
-    return m;
-  };
-  // Torus geometry spins about Z by default; turn it so the axle is the X axis.
-  const tyre = new THREE.TorusGeometry(WHEEL_R - 0.031, 0.031, 10, 40);
-  tyre.rotateY(Math.PI / 2);
-  add(tyre, mats.tyre);
-  const rim = new THREE.TorusGeometry(WHEEL_R - 0.066, 0.013, 6, 40);
-  rim.rotateY(Math.PI / 2);
-  add(rim, mats.rim);
-  const hub = new THREE.CylinderGeometry(0.024, 0.024, 0.12, 10);
-  hub.rotateZ(Math.PI / 2);
-  add(hub, mats.metal);
-  const rotor = new THREE.CylinderGeometry(0.1, 0.1, 0.003, 20);
-  rotor.rotateZ(Math.PI / 2);
-  rotor.translate(0.05, 0, 0);
-  add(rotor, mats.metal);
-  const spokeGeo = new THREE.CylinderGeometry(0.0022, 0.0022, WHEEL_R - 0.09, 4);
-  spokeGeo.translate(0, (WHEEL_R - 0.09) / 2 + 0.012, 0);
-  for (let i = 0; i < 20; i++) {
-    const s = new THREE.Mesh(spokeGeo, mats.metal);
-    s.rotation.x = (i / 20) * Math.PI * 2;
-    s.rotation.z = (i % 2 ? 1 : -1) * 0.07;
-    g.add(s);
-  }
-  return g;
-}
-
-interface Materials {
-  frame: THREE.Material;
-  dark: THREE.Material;
-  metal: THREE.Material;
-  gold: THREE.Material;
-  tyre: THREE.Material;
-  rim: THREE.Material;
-  jersey: THREE.Material;
-  pants: THREE.Material;
-  helmet: THREE.Material;
-  sleeve: THREE.Material;
-  black: THREE.Material;
-  visor: THREE.Material;
-}
-
-/** Two-bone IK: returns the joint position for a limb from `a` to `b`, bending towards `pole`. */
-function solveJoint(a: THREE.Vector3, b: THREE.Vector3, l1: number, l2: number, pole: THREE.Vector3, out: THREE.Vector3): void {
-  const dir = out.subVectors(b, a);
-  let d = dir.length();
-  dir.divideScalar(d || 1);
-  d = Math.min(d, (l1 + l2) * 0.999);
-  const along = (l1 * l1 - l2 * l2 + d * d) / (2 * d);
-  const h = Math.sqrt(Math.max(0, l1 * l1 - along * along));
-  const perp = tmpDir.copy(pole).addScaledVector(dir, -pole.dot(dir)).normalize();
-  out.multiplyScalar(along).add(a).addScaledVector(perp, h);
-}
-
-const CROWN = v(0, FRONT_AXLE.y - FORK_AXIS.y * SAG_FRONT + FORK_AXIS.y * 0.6, FRONT_AXLE.z - FORK_AXIS.z * SAG_FRONT + FORK_AXIS.z * 0.6);
-const PIVOT = v(0, 0.11, -0.03);
-const ROCKER = v(0, 0.31, -0.09);
-const CRANK = 0.165;
-
-export class BikeModel {
-  /** Bike, in the bike frame (origin at the bottom bracket). */
-  readonly bike = new THREE.Group();
-  /** Rider; follows the bike until a crash, then the ragdoll. */
-  readonly rider = new THREE.Group();
-  private mats: Materials;
-  private rearWheel: THREE.Group;
-  private frontWheel: THREE.Group;
-  private steer = new THREE.Group();
-  private lowers = new THREE.Group();
-  private cranks = new THREE.Group();
-  private pedals: THREE.Mesh[] = [];
-  private stays: Tube[] = [];
-  private shock: Tube;
-  private crankAngle = Math.PI / 2;
-  private lastCrank = 0;
-  private wasCrashed = false;
-  private ragdollBase = new THREE.Quaternion();
-  // Rider parts.
-  private torso: Tube;
-  private limbs: Tube[] = [];
-  private joints: THREE.Mesh[] = [];
-  private head = new THREE.Group();
-  private shoes: THREE.Mesh[] = [];
-  private hipLocal = new THREE.Vector3();
-  private p = Array.from({ length: 16 }, () => new THREE.Vector3());
-
-  constructor(frameColor = 0x2f4a3c) {
-    const std = (color: number, roughness: number, metalness = 0): THREE.MeshStandardMaterial => new THREE.MeshStandardMaterial({ color, roughness, metalness });
-    const tread = treadTexture();
-    this.mats = {
-      frame: std(frameColor, 0.35, 0.3),
-      dark: std(0x1b1b1d, 0.5, 0.4),
-      metal: std(0xb9bcc2, 0.3, 0.9),
-      gold: std(0xc9a13a, 0.3, 0.9),
-      tyre: new THREE.MeshStandardMaterial({ map: tread, roughness: 0.95 }),
-      rim: std(0x222224, 0.4, 0.6),
-      jersey: fabric((ctx, w, h) => {
-        ctx.fillStyle = '#8f2f22';
-        ctx.fillRect(0, 0, w, h);
-        ctx.fillStyle = '#1d2126';
-        ctx.fillRect(0, h * 0.62, w, h * 0.38);
-        ctx.fillStyle = '#ded8ca';
-        ctx.fillRect(0, h * 0.56, w, h * 0.06);
-        ctx.font = `700 ${h * 0.34}px Helvetica, Arial, sans-serif`;
-        ctx.textAlign = 'center';
-        ctx.textBaseline = 'middle';
-        ctx.fillText('27', w / 2, h * 0.34);
-      }),
-      pants: fabric((ctx, w, h) => {
-        ctx.fillStyle = '#2b2e33';
-        ctx.fillRect(0, 0, w, h);
-        ctx.fillStyle = '#8f2f22';
-        ctx.fillRect(w * 0.22, 0, w * 0.035, h);
-        ctx.fillRect(w * 0.745, 0, w * 0.035, h);
-      }),
-      sleeve: fabric((ctx, w, h) => {
-        ctx.fillStyle = '#8f2f22';
-        ctx.fillRect(0, 0, w, h);
-        ctx.fillStyle = '#1d2126';
-        ctx.fillRect(0, h * 0.8, w, h * 0.2);
-      }),
-      helmet: new THREE.MeshPhysicalMaterial({ color: 0xd9d6cd, roughness: 0.32, clearcoat: 0.7, clearcoatRoughness: 0.15 }),
-      black: std(0x111111, 0.7),
-      visor: std(0x10151c, 0.1, 0.8),
-    };
-    const m = this.mats;
-    const bike = this.bike;
-    const fixed = (a: THREE.Vector3, b: THREE.Vector3, r: number, mat: THREE.Material, parent: THREE.Object3D = bike, flatten = 1): void => {
-      new Tube(r, mat, parent, flatten).set(a, b);
-    };
-
-    // --- Front triangle -----------------------------------------------------------------
-    const headTop = v(0, CROWN.y + FORK_AXIS.y * 0.15, CROWN.z + FORK_AXIS.z * 0.15);
-    const headBot = v(0, CROWN.y + FORK_AXIS.y * 0.025, CROWN.z + FORK_AXIS.z * 0.025);
-    const seatTop = v(0, 0.43, -0.17);
-    const bb = v(0, 0, 0);
-    fixed(headBot, headTop, 0.032, m.frame);
-    const plateTex = clothTexture((ctx, w, h) => {
-      ctx.fillStyle = '#ece8de';
-      ctx.fillRect(0, 0, w, h);
-      ctx.fillStyle = '#17181a';
-      ctx.font = `700 ${h * 0.7}px Helvetica, Arial, sans-serif`;
+      ctx.fillStyle = colour;
+      ctx.font = `italic 800 ${size}px "Helvetica Neue", Helvetica, Arial, sans-serif`;
       ctx.textAlign = 'center';
       ctx.textBaseline = 'middle';
-      ctx.fillText('27', w / 2, h * 0.55);
-    }, 128, 128);
-    const plate = new THREE.Mesh(new THREE.BoxGeometry(0.17, 0.17, 0.004), new THREE.MeshStandardMaterial({ map: plateTex, roughness: 0.6 }));
-    plate.position.set(0, 0.17, 0.085);
-    this.steer.add(plate);
-    fixed(bb, v(0, headBot.y - 0.03, headBot.z - 0.02), 0.036, m.frame);
-    fixed(v(0, 0.36, -0.12), v(0, headTop.y - 0.03, headTop.z - 0.02), 0.027, m.frame);
-    fixed(v(0, 0.02, -0.02), seatTop, 0.026, m.frame);
-    fixed(v(0, 0.2, -0.085), v(0, 0.33, 0.2), 0.02, m.frame);
-    fixed(seatTop, v(0, 0.5, -0.2), 0.014, m.dark);
-    const saddle = new THREE.Mesh(new THREE.BoxGeometry(0.13, 0.035, 0.26), m.black);
-    saddle.position.set(0, 0.515, -0.23);
-    saddle.rotation.x = -0.12;
-    saddle.castShadow = true;
-    bike.add(saddle);
-    const bbShell = new THREE.Mesh(new THREE.CylinderGeometry(0.03, 0.03, 0.09, 12), m.frame);
-    bbShell.rotation.z = Math.PI / 2;
-    bike.add(bbShell);
+      ctx.fillText(draw, w / 2, h * 0.53);
+    },
+    w,
+    h,
+  );
+}
 
-    // --- Rear end: swingarm and shock, re-aimed as the suspension moves ---------------------
-    for (let i = 0; i < 4; i++) this.stays.push(new Tube(0.014, m.frame, bike));
-    this.shock = new Tube(0.022, m.gold, bike);
-    this.rearWheel = buildWheel(m);
-    bike.add(this.rearWheel);
-
-    // --- Fork, bars and front wheel -------------------------------------------------------
-    const steerBase = new THREE.Group();
-    steerBase.position.copy(CROWN);
-    steerBase.rotation.x = -Math.atan2(-FORK_AXIS.z, FORK_AXIS.y);
-    bike.add(steerBase);
-    steerBase.add(this.steer);
-    const st = this.steer;
-    const crown = new THREE.Mesh(new THREE.BoxGeometry(0.2, 0.03, 0.06), m.dark);
-    crown.castShadow = true;
-    st.add(crown);
-    const crown2 = crown.clone();
-    crown2.position.y = 0.16;
-    st.add(crown2);
-    for (const side of [-1, 1]) fixed(v(0.08 * side, 0.17, 0), v(0.08 * side, -0.3, 0), 0.018, m.gold, st);
-    fixed(v(0, 0.16, 0), v(0, 0.2, 0.045), 0.02, m.dark, st);
-    fixed(v(-0.39, 0.215, 0.03), v(0.39, 0.215, 0.03), 0.014, m.dark, st);
-    for (const side of [-1, 1]) fixed(v(0.3 * side, 0.215, 0.03), v(0.39 * side, 0.215, 0.03), 0.018, m.black, st);
-    st.add(this.lowers);
-    for (const side of [-1, 1]) fixed(v(0.08 * side, 0, 0), v(0.08 * side, 0.36, 0), 0.026, m.dark, this.lowers);
-    fixed(v(-0.08, 0.34, 0.02), v(0.08, 0.34, 0.02), 0.016, m.dark, this.lowers);
-    this.frontWheel = buildWheel(m);
-    this.lowers.add(this.frontWheel);
-
-    // --- Drivetrain ------------------------------------------------------------------------
-    bike.add(this.cranks);
-    const ring = new THREE.Mesh(new THREE.CylinderGeometry(0.075, 0.075, 0.006, 24), m.dark);
-    ring.rotation.z = Math.PI / 2;
-    ring.position.x = -0.05;
-    this.cranks.add(ring);
-    for (const side of [-1, 1]) {
-      fixed(v(0.075 * side, 0, 0), v(0.075 * side, -CRANK * side, 0), 0.012, m.dark, this.cranks);
-      const pedal = new THREE.Mesh(new THREE.BoxGeometry(0.1, 0.018, 0.095), m.black);
-      pedal.position.set(0.135 * side, -CRANK * side, 0);
-      pedal.castShadow = true;
-      this.cranks.add(pedal);
-      this.pedals.push(pedal);
+/** Tyre casing with real moulded knobs, in the wheel's own frame (axle along X). */
+function tyreGeometry(R: number, tread: string): Geo {
+  const minor = tread === 'fast' ? 0.029 : 0.031;
+  const knob = tread === 'soft' ? 0.0085 : tread === 'fast' ? 0.0028 : 0.0055;
+  const major = R - minor - knob;
+  const casing = new THREE.TorusGeometry(major, minor, 12, 56);
+  casing.rotateY(Math.PI / 2);
+  const parts: Geo[] = [casing];
+  const rnd = mulberry32(3);
+  const rows = tread === 'soft' ? 46 : tread === 'fast' ? 84 : 58;
+  // [angle round the casing, width, length, stagger]
+  const cols: [number, number, number, number][] =
+    tread === 'soft'
+      ? [[-0.95, 0.009, 0.014, 0.5], [-0.32, 0.01, 0.011, 0], [0.32, 0.01, 0.011, 0.5], [0.95, 0.009, 0.014, 0]]
+      : tread === 'fast'
+        ? [[-1.0, 0.008, 0.016, 0.5], [-0.5, 0.007, 0.01, 0], [-0.15, 0.007, 0.012, 0.5], [0.15, 0.007, 0.012, 0], [0.5, 0.007, 0.01, 0.5], [1.0, 0.008, 0.016, 0]]
+        : [[-1.02, 0.01, 0.019, 0.5], [-0.52, 0.008, 0.012, 0], [-0.17, 0.009, 0.016, 0.5], [0.17, 0.009, 0.016, 0.5], [0.52, 0.008, 0.012, 0], [1.02, 0.01, 0.019, 0.5]];
+  for (let i = 0; i < rows; i++) {
+    for (const [a, w, l, st] of cols) {
+      const g = new THREE.BoxGeometry(w, knob * 2, l * (0.92 + rnd() * 0.1));
+      g.translate(0, minor + knob * 0.1, 0);
+      g.rotateZ(-a);
+      g.translate(0, major, 0);
+      g.rotateX(((i + st) / rows) * Math.PI * 2);
+      parts.push(g);
     }
-
-    // --- Rider ---------------------------------------------------------------------------
-    const r = this.rider;
-    this.torso = new Tube(
-      loft([
-        [0, 0.13, 0.115, -0.01],
-        [0.12, 0.158, 0.125, -0.015],
-        [0.38, 0.142, 0.105],
-        [0.74, 0.19, 0.128, -0.02],
-        [0.93, 0.175, 0.1, -0.01],
-        [1, 0.075, 0.065, 0.01],
-      ]),
-      m.jersey,
-      r,
-    );
-    const thigh = loft([[0, 0.093, 0.1], [0.25, 0.096, 0.1], [0.85, 0.066, 0.07], [1, 0.062, 0.07]], 14);
-    const shin = loft([[0, 0.062, 0.07], [0.3, 0.064, 0.074, -0.012], [0.8, 0.046, 0.05], [1, 0.044, 0.05]], 14);
-    const upper = loft([[0, 0.062, 0.062], [0.35, 0.06, 0.06], [1, 0.048, 0.048]], 12);
-    const fore = loft([[0, 0.05, 0.05], [0.3, 0.049, 0.049], [1, 0.034, 0.034]], 12);
-    // thighs, shins, upper arms, forearms (left, right)
-    for (const [g, mat] of [
-      [thigh, m.pants],
-      [thigh, m.pants],
-      [shin, m.pants],
-      [shin, m.pants],
-      [upper, m.sleeve],
-      [upper, m.sleeve],
-      [fore, m.sleeve],
-      [fore, m.sleeve],
-    ] as const) this.limbs.push(new Tube(g, mat, r));
-    const jointR = [0.092, 0.092, 0.069, 0.069, 0.069, 0.069, 0.05, 0.05, 0.043, 0.043, 0.128];
-    const jointM = [m.pants, m.pants, m.pants, m.pants, m.jersey, m.jersey, m.sleeve, m.sleeve, m.black, m.black, m.pants];
-    for (let i = 0; i < jointR.length; i++) {
-      const j = new THREE.Mesh(new THREE.SphereGeometry(jointR[i], 14, 10), jointM[i]);
-      if (i === 8 || i === 9) j.scale.set(1.15, 0.85, 1.15);
-      if (i === 10) j.scale.set(1.25, 1, 1);
-      if (i === 4 || i === 5) j.material = new THREE.MeshStandardMaterial({ color: 0x1d2126, roughness: 0.86 });
-      j.castShadow = true;
-      r.add(j);
-      this.joints.push(j);
-    }
-    const shoeGeo = loft([[0, 0.036, 0.034], [0.15, 0.045, 0.042, 0.004], [0.5, 0.043, 0.04], [0.8, 0.05, 0.03, -0.008], [1, 0.03, 0.016, -0.016]], 14);
-    shoeGeo.scale(1, 0.28, 1);
-    shoeGeo.rotateX(Math.PI / 2);
-    for (let i = 0; i < 2; i++) {
-      const shoe = new THREE.Mesh(shoeGeo, m.black);
-      shoe.castShadow = true;
-      r.add(shoe);
-      this.shoes.push(shoe);
-    }
-    this.buildHelmet(m);
-    r.add(this.head);
-    // The simulation places parts every frame; small ones don't need their own shadows culled.
-    this.bike.traverse((o) => (o.frustumCulled = false));
-    r.traverse((o) => (o.frustumCulled = false));
   }
+  return merge(parts);
+}
 
-  /** Full-face helmet: shell, chin bar, visor peak, goggles and strap. */
-  private buildHelmet(m: Materials): void {
-    const add = (g: THREE.BufferGeometry, mat: THREE.Material): THREE.Mesh => {
-      const mesh = new THREE.Mesh(g, mat);
-      mesh.castShadow = true;
-      this.head.add(mesh);
-      return mesh;
-    };
-    const shell = new THREE.SphereGeometry(0.138, 28, 20);
-    const p = shell.getAttribute('position');
-    for (let i = 0; i < p.count; i++) {
-      let x = p.getX(i);
-      let y = p.getY(i);
-      let z = p.getZ(i);
-      x *= 0.9;
-      z *= z < 0 ? 1.12 : 1.02;
-      // Flatten the base, tuck in the neck, and crease a ridge down the crown.
-      if (y < -0.06) y = -0.06 + (y + 0.06) * 0.6;
-      if (y < 0) x *= 1 + y * 0.8;
-      if (y > 0.06 && Math.abs(x) < 0.035) y += 0.006;
-      p.setXYZ(i, x, y, z);
-    }
-    shell.computeVertexNormals();
-    add(shell, m.helmet);
-    const chin = new THREE.TorusGeometry(0.105, 0.03, 10, 24, Math.PI);
-    chin.scale(1, 1.25, 1.15);
-    chin.rotateX(Math.PI / 2);
-    add(chin, m.helmet).position.set(0, -0.075, 0.03);
-    const vent = new THREE.BoxGeometry(0.07, 0.022, 0.02);
-    add(vent, m.black).position.set(0, -0.075, 0.19);
-    const face = new THREE.SphereGeometry(0.118, 20, 14);
-    face.scale(0.92, 0.72, 1);
-    add(face, m.black).position.set(0, -0.02, 0.028);
-    const lens = new THREE.SphereGeometry(0.12, 20, 10, Math.PI * 0.18, Math.PI * 0.64, Math.PI * 0.4, Math.PI * 0.2);
-    add(lens, m.visor).position.set(0, 0.006, 0.036);
-    const strap = new THREE.CylinderGeometry(0.131, 0.131, 0.034, 28, 1, true);
-    strap.scale(0.92, 1, 1.12);
-    add(strap, m.dark).position.set(0, 0.01, -0.003);
-    const peak = new THREE.CylinderGeometry(0.15, 0.155, 0.008, 20, 1, false, -0.75, 1.5);
-    peak.translate(0, 0, 0.02);
-    const pk = add(peak, m.helmet);
-    pk.position.set(0, 0.095, 0.055);
-    pk.rotation.x = -0.2;
+function rimGeometry(R: number): Geo {
+  const r = R - 0.062;
+  const pts = ([[-0.014, r + 0.012], [-0.015, r + 0.002], [-0.011, r - 0.006], [-0.004, r - 0.012], [0.004, r - 0.012], [0.011, r - 0.006], [0.015, r + 0.002], [0.014, r + 0.012], [0.011, r + 0.006], [-0.011, r + 0.006], [-0.014, r + 0.012]] as [number, number][]).map(([x, y]) => new THREE.Vector2(y, x));
+  const g = new THREE.LatheGeometry(pts, 72);
+  g.rotateZ(Math.PI / 2);
+  return g;
+}
+
+function spokeGeometry(R: number): Geo {
+  const parts: Geo[] = [];
+  const r1 = R - 0.074;
+  for (let i = 0; i < 32; i++) {
+    const side = i % 2 ? 1 : -1;
+    const cross = i % 4 < 2 ? 1 : -1;
+    const a = (i / 32) * Math.PI * 2;
+    const h = a + cross * 1.25;
+    parts.push(rod(V(0.029 * side, Math.cos(h) * 0.027, Math.sin(h) * 0.027), V(0.003 * side, Math.cos(a) * r1, Math.sin(a) * r1), 0.0011, 0.0011, 4));
   }
+  return merge(parts);
+}
 
-  /** Pose everything from the simulation state. `q` is the (interpolated) bike orientation. */
-  update(sim: BikeSim, origin: THREE.Vector3, q: THREE.Quaternion, dt: number): void {
-    const bike = this.bike;
-    bike.position.copy(origin);
-    bike.quaternion.copy(q);
-
-    // Suspension.
-    const rearY = REAR_AXLE.y - SAG_REAR + sim.rear.x;
-    const axle = this.p[0].set(0, rearY, REAR_AXLE.z);
-    this.rearWheel.position.copy(axle);
-    this.rearWheel.rotation.x = sim.rear.angle;
-    for (let i = 0; i < 2; i++) {
-      const side = i ? -0.075 : 0.075;
-      this.stays[i].set(this.p[1].set(side * 0.6, PIVOT.y, PIVOT.z), this.p[2].set(side, rearY, REAR_AXLE.z));
-      this.stays[i + 2].set(this.p[1].set(side, rearY, REAR_AXLE.z), this.p[2].set(side * 0.5, ROCKER.y - (sim.rear.x - SAG_REAR) * 0.3, ROCKER.z));
-    }
-    this.shock.set(this.p[1].set(0, 0.2, 0.13), this.p[2].set(0, ROCKER.y - (sim.rear.x - SAG_REAR) * 0.3, ROCKER.z + 0.02 + (sim.rear.x - SAG_REAR) * 0.25));
-    this.steer.rotation.y = sim.steer;
-    this.lowers.position.y = -(0.6 - sim.front.x);
-    this.frontWheel.rotation.x = sim.front.angle;
-
-    // Cranks: turn with the sim while pedalling, otherwise drift back to level.
-    const dc = sim.crank - this.lastCrank;
-    this.lastCrank = sim.crank;
-    if (dc > 0) this.crankAngle += dc;
-    else {
-      const level = Math.round((this.crankAngle - Math.PI / 2) / Math.PI) * Math.PI + Math.PI / 2;
-      this.crankAngle += (level - this.crankAngle) * Math.min(1, dt * 6);
-    }
-    this.cranks.rotation.x = this.crankAngle;
-    for (const pd of this.pedals) pd.rotation.x = -this.crankAngle;
-
-    if (sim.crashed) {
-      this.updateRagdoll(sim);
-      return;
-    }
-    this.wasCrashed = false;
-    this.rider.position.copy(origin);
-    this.rider.quaternion.copy(q);
-    this.poseRider(sim);
+function rotorGeometry(r: number, x: number): Geo {
+  const holes: [number, number, number][] = [];
+  for (let i = 0; i < 30; i++) {
+    const a = (i / 30) * Math.PI * 2;
+    const q = r - 0.006 - (i % 3) * 0.004;
+    holes.push([Math.cos(a) * q, Math.sin(a) * q, 0.0022]);
   }
-
-  private poseRider(sim: BikeSim): void {
-    const p = this.p;
-    const crouch = THREE.MathUtils.clamp(-sim.s / 0.3, 0, 1);
-    const lean = sim.leanAngle;
-    const ca = Math.cos(this.crankAngle);
-    const sa = Math.sin(this.crankAngle);
-    // Feet on the pedals.
-    const footL = p[0].set(0.135, -CRANK * ca + 0.05, -CRANK * sa + 0.02);
-    const footR = p[1].set(-0.135, CRANK * ca + 0.05, CRANK * sa + 0.02);
-    // Hips move with the rider's legs; the body stays more upright than the bike in corners.
-    const hip = p[2].set(-lean * 0.07, 0.66 + sim.s, -0.13 + sim.shift * 1.1 - 0.16 * crouch);
-    this.hipLocal.copy(hip);
-    const grip = p[3].set(0, 0.215, 0.03).applyAxisAngle(Y, sim.steer);
-    // Steering assembly local -> bike frame.
-    const tilt = -Math.atan2(-FORK_AXIS.z, FORK_AXIS.y);
-    const gripC = p[4].copy(grip).applyAxisAngle(p[5].set(1, 0, 0), tilt).add(CROWN);
-    let beta = 0.7 + 0.42 * crouch - sim.shift * 0.9;
-    const sh = p[6];
-    for (let i = 0; i < 8; i++) {
-      sh.set(hip.x - lean * 0.12, hip.y + 0.5 * Math.cos(beta), hip.z + 0.5 * Math.sin(beta));
-      if (sh.distanceTo(gripC) < 0.55) break;
-      beta += 0.09;
-    }
-    this.torso.set(p[13].copy(hip).setY(hip.y - 0.03), p[14].copy(sh).setY(sh.y + 0.03));
-    this.joints[10].position.copy(hip);
-
-    const pole = p[7];
-    const knee = p[8];
-    const a = p[9];
-    const b = p[10];
-    const feet = [footL, footR];
-    for (let i = 0; i < 2; i++) {
-      const side = i ? -1 : 1;
-      a.set(hip.x + 0.09 * side, hip.y - 0.02, hip.z);
-      b.copy(feet[i]).y += 0.06;
-      solveJoint(a, b, 0.44, 0.45, pole.set(0.28 * side, 0.2, 1), knee);
-      this.limbs[i].set(a, knee);
-      this.limbs[2 + i].set(knee, b);
-      this.joints[i].position.copy(a);
-      this.joints[2 + i].position.copy(knee);
-      this.shoes[i].position.set(feet[i].x, feet[i].y + 0.005, feet[i].z + 0.03);
-
-      // Arms: elbows out and up, as in an attack position.
-      a.set(sh.x + 0.19 * side, sh.y - 0.03, sh.z);
-      b.set(0.35 * side, 0.215, 0.03).applyAxisAngle(Y, sim.steer).applyAxisAngle(p[5].set(1, 0, 0), tilt).add(CROWN);
-      b.y += 0.03;
-      solveJoint(a, b, 0.3, 0.29, pole.set(side, 0.35, -0.5), knee);
-      this.limbs[4 + i].set(a, knee);
-      this.limbs[6 + i].set(knee, b);
-      this.joints[4 + i].position.copy(a);
-      this.joints[6 + i].position.copy(knee);
-      this.joints[8 + i].position.copy(b);
-    }
-    this.head.position.set(sh.x * 0.9, sh.y + 0.17, sh.z + 0.12);
-    this.head.rotation.set(0.25 + 0.2 * crouch, sim.steer * 0.5, lean * 0.4);
+  const outer: [number, number][] = Array.from({ length: 60 }, (_, i) => {
+    const a = (i / 60) * Math.PI * 2;
+    const k = r + 0.0012 * Math.sin(a * 10);
+    return [Math.cos(a) * k, Math.sin(a) * k];
+  });
+  const ring = plate(outer, 0.0018, x, [[0, 0, r - 0.018], ...holes], 0);
+  const arms: Geo[] = [ring];
+  for (let i = 0; i < 6; i++) {
+    const a = (i / 6) * Math.PI * 2;
+    arms.push(rod(V(x, Math.cos(a) * 0.022, Math.sin(a) * 0.022), V(x, Math.cos(a + 0.45) * (r - 0.017), Math.sin(a + 0.45) * (r - 0.017)), 0.0028, 0.0028, 4));
   }
+  return merge(arms);
+}
 
-  private updateRagdoll(sim: BikeSim): void {
-    const r = sim.ragdoll;
-    if (!this.wasCrashed) {
-      this.wasCrashed = true;
-      this.ragdollBase.copy(this.rider.quaternion);
+function caliper(x: number, y: number, z: number, rx: number): Geo {
+  const g = merge([box(0.036, 0.05, 0.034), box(0.04, 0.02, 0.02, 0, 0.024, 0), barrel(0.012, 0.044, 0, 0.004, 0)]);
+  g.rotateX(rx);
+  g.translate(x, y, z);
+  return g;
+}
+
+/** Collects geometry by paint part so each moving group draws in a handful of calls. */
+class Kit {
+  private bins = new Map<PartId, Geo[]>();
+  add(part: PartId, ...g: Geo[]): this {
+    const l = this.bins.get(part);
+    if (l) l.push(...g);
+    else this.bins.set(part, g);
+    return this;
+  }
+  flush(parent: THREE.Object3D, mats: Record<PartId, THREE.Material>): void {
+    for (const [part, list] of this.bins) {
+      const m = new THREE.Mesh(merge(list), mats[part]);
+      m.userData.part = part;
+      m.castShadow = m.receiveShadow = true;
+      parent.add(m);
     }
-    const spin = this.p[11].set(r.ax, 0, r.az).normalize();
-    const rot = new THREE.Quaternion().setFromAxisAngle(spin, r.angle);
-    this.rider.quaternion.copy(rot).multiply(this.ragdollBase);
-    // Keep the hips on the ragdoll's centre.
-    const off = this.p[12].copy(this.hipLocal).applyQuaternion(this.rider.quaternion);
-    this.rider.position.set(r.x - off.x, r.y - off.y, r.z - off.z);
-  }
-
-  /** World-space position of the rider's head, for the first-person camera. */
-  headWorld(out: THREE.Vector3): THREE.Vector3 {
-    return out.copy(this.head.position).applyQuaternion(this.rider.quaternion).add(this.rider.position);
-  }
-
-  setFirstPerson(on: boolean): void {
-    this.head.visible = !on;
+    this.bins.clear();
   }
 }
+
+const SURFACE: Partial<Record<PartId, [number, number]>> = {
+  // roughness, metalness
+  stanchion: [0.16, 0.75], spring: [0.4, 0.35], shock: [0.4, 0.5], link: [0.4, 0.5], crown: [0.42, 0.45], lowers: [0.4, 0.15],
+  bars: [0.42, 0.3], stem: [0.38, 0.55], grips: [0.92, 0], levers: [0.35, 0.6], hoses: [0.6, 0], saddle: [0.72, 0], seatpost: [0.3, 0.5],
+  rimF: [0.42, 0.3], rimR: [0.42, 0.3], hubs: [0.32, 0.7], spokes: [0.3, 0.8], tyres: [0.93, 0], rotors: [0.3, 0.9], calipers: [0.36, 0.55],
+  cranks: [0.38, 0.45], ring: [0.36, 0.7], chain: [0.35, 0.85], cassette: [0.32, 0.85], mech: [0.42, 0.4], pedals: [0.45, 0.45],
+  guards: [0.6, 0], bash: [0.55, 0], bottle: [0.4, 0], strap: [0.9, 0], light: [0.4, 0.3], number: [0.6, 0], plate: [0.55, 0], decal: [0.4, 0],
+};
+
+export class BikeModel {
+  /** Origin at the bottom bracket, +Z forward, +X to the rider's left. */
+  readonly group = new THREE.Group();
+  spec!: BikeSpec;
+  private build!: Build;
+  private def!: BikeDef;
+  private mats = {} as Record<PartId, THREE.MeshPhysicalMaterial>;
+  private rearWheel!: THREE.Group;
+  private frontWheel!: THREE.Group;
+  private steer!: THREE.Group;
+  private lowers!: THREE.Group;
+  private cranks!: THREE.Group;
+  private pedals: THREE.Group[] = [];
+  private arm: THREE.Group | null = null;
+  private stay: THREE.Group | null = null;
+  private rocker: THREE.Group | null = null;
+  private shockBody: THREE.Group | null = null;
+  private shaft: THREE.Group | null = null;
+  private coil: THREE.Group | null = null;
+  private rearFixed!: THREE.Group;
+  private linkage: Linkage | null = null;
+  private chain: THREE.Mesh[] = [];
+  private chainTex: THREE.Texture;
+  private springLen = 0.1;
+  private mountP = V(0, 0, 0);
+  private a = V(0, 0, 0);
+  private b = V(0, 0, 0);
+  private c = V(0, 0, 0);
+
+  constructor(build: Build) {
+    this.chainTex = clothTexture(
+      (ctx, w, h) => {
+        ctx.fillStyle = '#555';
+        ctx.fillRect(0, 0, w, h);
+        ctx.fillStyle = '#fff';
+        ctx.fillRect(0, h * 0.08, w, h * 0.34);
+        ctx.fillStyle = '#ddd';
+        ctx.fillRect(w * 0.2, h * 0.55, w * 0.6, h * 0.36);
+      },
+      16,
+      32,
+    );
+    this.chainTex.wrapS = this.chainTex.wrapT = THREE.RepeatWrapping;
+    this.setBuild(build);
+  }
+
+  private clear(): void {
+    this.group.traverse((o) => {
+      if (o instanceof THREE.Mesh) o.geometry.dispose();
+    });
+    this.group.clear();
+    this.chain = [];
+    this.pedals = [];
+    this.arm = this.stay = this.rocker = this.shockBody = this.shaft = this.coil = null;
+    this.linkage = null;
+  }
+
+  setBuild(build: Build): void {
+    this.clear();
+    this.build = build;
+    this.def = bikeById(build.bike);
+    this.spec = specFor(build);
+    for (const k of Object.keys(build.paint) as PartId[]) this.mats[k] ??= new THREE.MeshPhysicalMaterial({ roughness: 0.5 });
+    this.repaint(build);
+    this.buildWheels();
+    this.buildFork();
+    this.buildFrame();
+    this.buildDrivetrain();
+    this.group.traverse((o) => (o.frustumCulled = false));
+    this.pose({ rearX: this.spec.rear.sag, frontX: this.spec.front.sag, rearAngle: 0, frontAngle: 0, steer: 0, crank: Math.PI / 2 });
+  }
+
+  /** Colours and finish only; no geometry is touched. */
+  repaint(build: Build): void {
+    this.build = build;
+    const fin = FINISHES.find((f) => f.id === build.finish) ?? FINISHES[0];
+    for (const k of Object.keys(build.paint) as PartId[]) {
+      const m = this.mats[k];
+      if (!m) continue;
+      m.color.set(build.paint[k]);
+      const s = SURFACE[k];
+      if (k === 'frame' || k === 'swingarm') {
+        m.roughness = fin.roughness;
+        m.metalness = fin.metalness;
+        m.clearcoat = fin.clearcoat;
+        m.clearcoatRoughness = 0.08;
+      } else if (s) {
+        [m.roughness, m.metalness] = s;
+      }
+    }
+  }
+
+  // --- Wheels -----------------------------------------------------------------------------
+
+  private buildWheels(): void {
+    const { spec, build } = this;
+    const make = (R: number, front: boolean): THREE.Group => {
+      const g = new THREE.Group();
+      const k = new Kit();
+      const half = front ? 0.055 : 0.074;
+      k.add('tyres', tyreGeometry(R, build.tyre));
+      k.add(front ? 'rimF' : 'rimR', rimGeometry(R));
+      k.add('spokes', spokeGeometry(R));
+      k.add('hubs', barrel(0.017, half * 2 - 0.012), barrel(0.03, 0.006, 0.029), barrel(0.03, 0.006, -0.029), barrel(0.021, 0.02, half - 0.012), barrel(0.021, 0.02, -half + 0.012));
+      k.add('rotors', rotorGeometry(front ? 0.11 : 0.1, half - 0.012));
+      if (!front) {
+        const n = this.def.style === 'dh' ? 7 : 10;
+        for (let i = 0; i < n; i++) k.add('cassette', plate(toothed(11 + i * 3, 0.02 + i * (this.def.style === 'dh' ? 0.0045 : 0.0066), 0.004), 0.0018, -0.062 + i * 0.0036, [], 0));
+      }
+      k.flush(g, this.mats);
+      return g;
+    };
+    this.frontWheel = make(spec.wheelFront, true);
+    this.rearWheel = make(spec.wheelRear, false);
+    this.group.add(this.rearWheel);
+  }
+
+  // --- Fork and cockpit ---------------------------------------------------------------------
+
+  private buildFork(): void {
+    const { spec, build } = this;
+    const fork = FORKS.find((f) => f.id === build.fork)!;
+    const R = spec.wheelFront;
+    // Group frame: origin at the axle at sag, +Y up the legs, +Z ahead of them.
+    const base = new THREE.Group();
+    base.position.set(0, spec.frontAxle.y, spec.frontAxle.z);
+    base.rotation.x = -Math.atan2(-spec.forkAxis.z, spec.forkAxis.y);
+    this.group.add(base);
+    // Steering turns about the steerer, which sits behind the legs by the fork offset.
+    const pivot = new THREE.Group();
+    pivot.position.z = -OFFSET;
+    base.add(pivot);
+    this.steer = new THREE.Group();
+    pivot.add(this.steer);
+    const st = new THREE.Group();
+    st.position.z = OFFSET;
+    this.steer.add(st);
+
+    const c = spec.crown;
+    const r = fork.tube / 2000;
+    const legX = 0.07 + r * 0.3;
+    const zS = -OFFSET;
+    const k = new Kit();
+    const crownPlate = (y: number, thick: number, inner: number): Geo =>
+      merge([
+        ...[-1, 1].map((s) => rod(V(legX * s, y - thick / 2, 0), V(legX * s, y + thick / 2, 0), r + 0.007, r + 0.007, 20)),
+        ...[-1, 1].map((s) => sweep([V(legX * s, y, 0), V(legX * 0.5 * s, y, zS * 0.6), V(0, y, zS)], [[0, 0.013, thick * 0.42], [1, 0.02, thick * 0.5]], 10, 8)),
+        rod(V(0, y - thick / 2, zS), V(0, y + thick / 2, zS), inner, inner, 20),
+      ]);
+    const top = c + 0.13;
+    for (const s of [-1, 1]) k.add('stanchion', rod(V(legX * s, 0.33 - spec.front.sag, 0), V(legX * s, fork.dualCrown ? top + 0.035 : c + 0.012, 0), r, r, 24));
+    k.add('crown', crownPlate(c, fork.dualCrown ? 0.03 : 0.044, 0.027));
+    if (fork.dualCrown) {
+      k.add('crown', crownPlate(top + 0.012, 0.022, 0.024));
+      for (const s of [-1, 1]) k.add('crown', rod(V(legX * s, top + 0.03, 0), V(legX * s, top + 0.041, 0), r + 0.002, r - 0.003, 20));
+    } else for (const s of [-1, 1]) k.add('levers', rod(V(legX * s, c + 0.02, 0), V(legX * s, c + 0.034, 0), r - 0.003, r - 0.006, 16));
+    k.add('crown', rod(V(0, c, zS), V(0, top + 0.03, zS), 0.0143, 0.0143, 16));
+
+    // Stem and handlebar: swept back, risen and flared to the grips.
+    const barY = top + 0.045;
+    const barZ = zS + 0.044;
+    k.add('stem', box(0.05, 0.034, 0.06, 0, barY - 0.004, zS + 0.024), rod(V(0, top + 0.026, zS), V(0, barY + 0.016, zS), 0.021, 0.021, 18), barrel(0.021, 0.052, 0, barY, barZ));
+    k.add('levers', ...[-0.018, 0.018].flatMap((x) => [-0.012, 0.012].map((y) => rod(V(x, barY + y, barZ + 0.018), V(x, barY + y, barZ + 0.024), 0.0032, 0.0032, 6))));
+    const barPath = [V(0, barY, barZ), V(0.07, barY, barZ), V(0.15, barY + 0.021, barZ - 0.004), V(0.25, barY + 0.026, barZ - 0.022), V(0.395, barY + 0.034, barZ - 0.062)];
+    for (const s of [-1, 1]) {
+      const pts = barPath.map((p) => V(p.x * s, p.y, p.z));
+      k.add('bars', sweep(pts, [[0, 0.0158, 0.0158], [0.2, 0.0158, 0.0158], [0.5, 0.0118, 0.0118], [1, 0.0111, 0.0111]], 12, 26));
+      const at = (x: number, dy = 0, dz = 0): THREE.Vector3 => {
+        const u = (x - 0.25) / 0.145;
+        return V(x * s, barY + 0.026 + 0.008 * u + dy, barZ - 0.022 - 0.04 * u + dz);
+      };
+      const ribs: Geo[] = [rod(at(0.265), at(0.394), 0.0152, 0.0152, 16)];
+      for (let i = 0; i < 13; i++) ribs.push(rod(at(0.275 + i * 0.0085), at(0.279 + i * 0.0085), 0.0166, 0.0166, 14));
+      ribs.push(rod(at(0.264), at(0.27), 0.0195, 0.0195, 16), rod(at(0.39), at(0.397), 0.0175, 0.017, 16));
+      k.add('grips', ...ribs);
+      // Brake: clamp, reservoir and a hooked one-finger blade.
+      k.add('levers', rod(at(0.232), at(0.244), 0.017, 0.017, 14), sweep([at(0.236, -0.004, 0.014), at(0.215, -0.004, 0.026), at(0.17, -0.002, 0.034)], [[0, 0.008, 0.009], [1, 0.008, 0.0095]], 10, 8));
+      k.add('levers', sweep([at(0.222, -0.006, 0.034), at(0.25, -0.01, 0.05), at(0.29, -0.012, 0.052), at(0.312, -0.011, 0.058)], [[0, 0.005, 0.0045], [0.7, 0.005, 0.0035], [1, 0.006, 0.004]], 8, 12));
+      const hose = at(0.17, -0.002, 0.034);
+      k.add(
+        'hoses',
+        s > 0
+          ? sweep([hose, V(0.11, barY - 0.01, barZ + 0.06), V(0.095, c + 0.06, 0.055), V(legX + 0.018, c - 0.05, 0.012), V(legX + 0.02, 0.36, -0.018)], [[0, 0.0025, 0.0025], [1, 0.0025, 0.0025]], 6, 30)
+          : sweep([hose, V(-0.1, barY - 0.02, barZ + 0.055), V(-0.05, c + 0.09, 0.02), V(-0.032, c + 0.05, zS - 0.01)], [[0, 0.0025, 0.0025], [1, 0.0025, 0.0025]], 6, 24),
+      );
+    }
+
+    if (build.accessories.includes('light')) {
+      k.add('light', box(0.045, 0.032, 0.05, 0.062, barY + 0.03, barZ + 0.006), barrel(0.0195, 0.016, 0.062, barY, barZ));
+      const lens = rod(V(0.062, barY + 0.03, barZ + 0.031), V(0.062, barY + 0.03, barZ + 0.034), 0.012, 0.012, 16);
+      const m = new THREE.Mesh(lens, new THREE.MeshStandardMaterial({ color: 0xffffff, emissive: 0xfff2d8, emissiveIntensity: 2.2 }));
+      st.add(m);
+    }
+    k.flush(st, this.mats);
+    if (build.accessories.includes('plate')) {
+      const board = new THREE.Group();
+      const outline: [number, number][] = [[-0.07, 0.085], [0.07, 0.085], [0.082, 0.05], [0.062, -0.075], [0.04, -0.09], [-0.04, -0.09], [-0.062, -0.075], [-0.082, 0.05]];
+      const g = plate(outline, 0.002);
+      g.rotateY(Math.PI / 2);
+      const b = new THREE.Mesh(g, this.mats.plate);
+      b.userData.part = 'plate';
+      b.castShadow = true;
+      const num = new THREE.Mesh(
+        new THREE.PlaneGeometry(0.15, 0.11),
+        new THREE.MeshStandardMaterial({ map: text(build.number, build.number.length > 2 ? 78 : 104, '#ffffff', null, 176, 128), transparent: true, roughness: 0.6, color: build.paint.number }),
+      );
+      num.userData.part = 'number';
+      num.position.z = 0.0032;
+      board.add(b, num);
+      board.position.set(0, barY - 0.05, barZ + 0.036);
+      board.rotation.x = 0.12;
+      this.numberMesh = num;
+      st.add(board);
+    } else this.numberMesh = null;
+
+    // Lowers slide on the stanchions with the wheel.
+    this.lowers = new THREE.Group();
+    st.add(this.lowers);
+    const l = new Kit();
+    const R1 = r + 0.0065;
+    for (const s of [-1, 1]) {
+      l.add('lowers', sweep([V(legX * s, 0.372, 0), V(legX * s, 0.18, 0), V(legX * s, 0.02, 0.002), V(legX * s * 0.98, -0.03, 0.004)], [[0, R1, R1], [0.06, R1 - 0.001, R1 - 0.001], [0.5, R1 - 0.002, R1 - 0.001], [0.85, R1 - 0.003, R1 + 0.003], [1, R1 - 0.008, R1 - 0.006]], 18, 26));
+      l.add('hoses', rod(V(legX * s, 0.37, 0), V(legX * s, 0.38, 0), R1 - 0.001, R1 - 0.003, 20));
+      l.add('levers', barrel(0.0115, 0.012, (legX + R1 + 0.002) * s, 0, 0.002));
+    }
+    // Arch in front of the legs, over the tyre.
+    const arch = Math.max(R + 0.022, 0.375);
+    l.add('lowers', sweep([V(-legX, 0.335, 0.012), V(-legX * 0.86, arch, 0.022), V(0, arch + 0.024, 0.024), V(legX * 0.86, arch, 0.022), V(legX, 0.335, 0.012)], [[0, 0.02, 0.014], [0.3, 0.013, 0.011], [0.5, 0.014, 0.0115], [0.7, 0.013, 0.011], [1, 0.02, 0.014]], 12, 30));
+    l.add('calipers', caliper(legX - 0.026, 0.118, -0.05, 0.42));
+    l.add('lowers', box(0.012, 0.075, 0.03, legX - 0.006, 0.11, -0.028, 0.1));
+    l.add('hubs', barrel(0.0075, 0.14));
+    if (build.accessories.includes('guardF')) {
+      const n = 14;
+      const shell = (flip: number): Geo => {
+        const g = new THREE.PlaneGeometry(1, 1, 8, n);
+        const p = g.getAttribute('position');
+        for (let i = 0; i < p.count; i++) {
+          const u = p.getX(i) * 2;
+          const v = p.getY(i) + 0.5;
+          const a = 0.42 - v * 1.2;
+          const w = 0.05 * (1 - 0.35 * Math.abs(v - 0.45) * 2 * (v < 0.45 ? 1 : 0.8));
+          const q = arch + 0.012 - 0.016 * u * u + flip;
+          p.setXYZ(i, u * w, Math.cos(a) * q, Math.sin(a) * q);
+        }
+        g.computeVertexNormals();
+        return g;
+      };
+      const under = shell(-0.0015);
+      const ix = under.index!;
+      for (let i = 0; i < ix.count; i += 3) {
+        const t = ix.getX(i);
+        ix.setX(i, ix.getX(i + 1));
+        ix.setX(i + 1, t);
+      }
+      under.computeVertexNormals();
+      l.add('guards', shell(0), under);
+    }
+    l.flush(this.lowers, this.mats);
+    this.lowers.add(this.frontWheel);
+  }
+
+  private numberMesh: THREE.Mesh | null = null;
+
+  // --- Frame ------------------------------------------------------------------------------
+
+  private buildFrame(): void {
+    const { spec, def, build } = this;
+    const d = V(0, spec.forkAxis.y, spec.forkAxis.z);
+    const n = V(0, -d.z, d.y);
+    const steerAt = (t: number): THREE.Vector3 => V(0, spec.frontAxle.y, spec.frontAxle.z).addScaledVector(n, -OFFSET).addScaledVector(d, spec.crown + t);
+    const hb = steerAt(0.018);
+    const ht = steerAt(0.12);
+    const k = new Kit();
+    const hard = def.style === 'hardtail';
+    const dh = def.style === 'dh';
+    const seatTop = hard ? V(0, 0.44, -0.155) : dh ? V(0, 0.395, -0.125) : V(0, 0.415, -0.135);
+
+    k.add('frame', sweep([hb, ht], [[0, 0.03, 0.03], [0.5, 0.0265, 0.0265], [1, 0.0275, 0.0275]], 20, 8));
+    k.add('crown', rod(steerAt(0.012), steerAt(0.019), 0.0285, 0.0285, 20), rod(steerAt(0.12), steerAt(0.127), 0.0275, 0.0255, 20));
+    // Bottom bracket shell.
+    k.add('frame', barrel(0.029, 0.086, 0, 0, 0, 22));
+    k.add('cranks', barrel(0.0245, 0.096, 0, 0, 0, 20));
+
+    const dtTop = hb.clone().lerp(ht, 0.12);
+    const ttTop = hb.clone().lerp(ht, 0.82);
+    if (hard) {
+      // Slender steel tubes with visible gussets.
+      k.add('frame', sweep([V(0, 0.012, 0.012), dtTop], [[0, 0.019, 0.021], [1, 0.019, 0.021]], 18, 12));
+      k.add('frame', sweep([V(0, 0.375, -0.132), ttTop], [[0, 0.0155, 0.0155], [1, 0.017, 0.017]], 18, 12));
+      k.add('frame', sweep([V(0, 0.015, -0.005), seatTop], [[0, 0.0165, 0.0165], [1, 0.0165, 0.0165]], 18, 10));
+      const g = dtTop.clone().lerp(ttTop, 0.5);
+      k.add('frame', plate([[dtTop.z - 0.01, dtTop.y], [ttTop.z - 0.005, ttTop.y], [g.z - 0.075, g.y - 0.004], [dtTop.z - 0.1, dtTop.y - 0.075]], 0.005));
+    } else {
+      const L = LINKAGES[def.id];
+      const mount = V(0, L.mount[0], L.mount[1]);
+      // Down tube kicks forward off the BB to clear the shock.
+      const kick = def.id === 'sprig' ? V(0, 0.1, 0.13) : V(0, Math.max(0.03, mount.y - 0.06), mount.z + 0.055);
+      const far = dtTop.clone().lerp(kick, 0.45).add(V(0, -0.012, 0.012));
+      k.add('frame', sweep([V(0, -0.004, 0.004), kick, far, dtTop], [[0, 0.036, 0.034], [0.25, 0.034, 0.033], [0.65, 0.029, 0.034], [1, 0.027, 0.036]], 20, 34));
+      // Top tube runs into the seat mast.
+      const low = dh ? 0.02 : 0.03;
+      const mid = seatTop.clone().lerp(ttTop, 0.45).add(V(0, low, 0));
+      k.add('frame', sweep([seatTop.clone().add(V(0, -0.035, 0.012)), mid, ttTop], [[0, 0.02, 0.022], [0.5, 0.019, 0.021], [1, 0.025, 0.031]], 18, 26));
+      // Seat tube: split into a mast up top and a yoke round the shock below.
+      const sp = L.rockerPivot;
+      const back = V(0, sp[0] + 0.035, Math.min(sp[1], -0.02) - 0.03);
+      k.add('frame', sweep([seatTop, back.clone().lerp(seatTop, 0.45), back], [[0, 0.0205, 0.0205], [1, 0.022, 0.024]], 18, 14));
+      for (const s of [-1, 1]) k.add('frame', sweep([back, V(0.03 * s, sp[0] - 0.02, sp[1] - 0.012), V(0.034 * s, (sp[0] + L.pivot[0]) / 2, Math.min(-0.035, L.pivot[1])), V(0.03 * s, L.pivot[0], L.pivot[1]), V(0.024 * s, 0.004, -0.008)], [[0, 0.015, 0.02], [0.4, 0.0095, 0.02], [0.8, 0.01, 0.024], [1, 0.014, 0.026]], 12, 28));
+      // Shock mount gusset.
+// On the Sprig it hangs from the top tube; the others stand on the down tube.
+      const root = def.id === 'sprig' ? seatTop.clone().lerp(ttTop, 0.62).add(V(0, 0.012, 0)) : V(0, kick.y + 0.01, kick.z - 0.004);
+      const up = root.y > mount.y ? 1 : -1;
+      const web: [number, number][] = [[mount.z - 0.018, mount.y - 0.016 * up], [mount.z + 0.02, mount.y - 0.012 * up], [root.z + 0.035, root.y], [root.z - 0.035, root.y]];
+      for (const s of [-1, 1]) k.add('frame', plate(up > 0 ? web : [...web].reverse(), 0.01, 0.022 * s));
+      k.add('hubs', barrel(0.0075, 0.07, 0, mount.y, mount.z), barrel(0.015, 0.082, 0, L.pivot[0], L.pivot[1]), barrel(0.013, 0.084, 0, sp[0], sp[1]));
+    }
+
+    // Seatpost and saddle: low on the big bikes, up on a dropper on the others.
+    const sd = V(0, seatTop.y - 0.1, 0).setZ(-0.1 + (hard ? 0.02 : 0.01)).sub(seatTop).negate().normalize();
+    const saddleC = seatTop.clone().addScaledVector(sd, dh ? 0.065 : 0.085);
+    k.add('seatpost', rod(seatTop.clone().addScaledVector(sd, -0.01), saddleC, 0.0152, 0.0152, 16));
+    k.add('levers', rod(seatTop.clone().addScaledVector(sd, -0.004), seatTop.clone().addScaledVector(sd, 0.014), 0.0205, 0.0205, 18));
+    k.add('seatpost', box(0.05, 0.016, 0.034, 0, saddleC.y + 0.006, saddleC.z));
+    const rails = [-1, 1].map((s) => sweep([V(0.022 * s, saddleC.y + 0.03, saddleC.z - 0.1), V(0.022 * s, saddleC.y + 0.013, saddleC.z - 0.04), V(0.022 * s, saddleC.y + 0.013, saddleC.z + 0.04), V(0.012 * s, saddleC.y + 0.032, saddleC.z + 0.11)], [[0, 0.0035, 0.0035], [1, 0.0035, 0.0035]], 8, 14));
+    k.add('levers', ...rails);
+    k.add('saddle', sweep([V(0, saddleC.y + 0.052, saddleC.z - 0.135), V(0, saddleC.y + 0.04, saddleC.z - 0.05), V(0, saddleC.y + 0.038, saddleC.z + 0.05), V(0, saddleC.y + 0.034, saddleC.z + 0.135)], [[0, 0.05, 0.008], [0.12, 0.07, 0.015], [0.4, 0.05, 0.016], [0.7, 0.022, 0.015], [0.95, 0.018, 0.012], [1, 0.01, 0.006]], 18, 28));
+
+    if (build.accessories.includes('bottle')) {
+      const a = dtTop.clone().lerp(V(0, 0.09, 0.16), 0.62).add(V(0, 0.062, -0.034));
+      const b = dtTop.clone().lerp(V(0, 0.09, 0.16), 0.22).add(V(0, 0.062, -0.034));
+      const u = b.clone().sub(a).normalize();
+      k.add('bottle', sweep([a, b], [[0, 0.03, 0.03], [0.08, 0.034, 0.034], [0.7, 0.034, 0.034], [0.8, 0.029, 0.029], [1, 0.03, 0.03]], 20, 16), rod(b, b.clone().addScaledVector(u, 0.028), 0.02, 0.011, 14));
+      k.add('hoses', ...[0.18, 0.5].map((t) => { const c = a.clone().lerp(b, t); return rod(c, c.clone().addScaledVector(u, 0.007), 0.0365, 0.0365, 20); }));
+    }
+    if (build.accessories.includes('toolstrap')) {
+      const c = seatTop.clone().lerp(ttTop, 0.32).add(V(0, dh ? 0.05 : 0.055, 0));
+      k.add('strap', sweep([c.clone().add(V(0, 0.004, -0.055)), c.clone().add(V(0, 0.012, 0)), c.clone().add(V(0, 0.018, 0.055))], [[0, 0.022, 0.018], [0.2, 0.032, 0.026], [0.8, 0.03, 0.025], [1, 0.02, 0.016]], 14, 14));
+      for (const z of [-0.02, 0.024]) k.add('hoses', box(0.069, 0.075, 0.018, 0, c.y - 0.008 + z * 0.12, c.z + z, -0.12));
+    }
+
+    k.flush(this.group, this.mats);
+    this.addDecals(dtTop, hard);
+    this.buildRear(hard);
+  }
+
+  private addDecals(dtTop: THREE.Vector3, hard: boolean): void {
+    const map = text(this.def.name.toUpperCase(), 104, '#ffffff', null);
+    const mat = this.mats.decal;
+    mat.map = map;
+    mat.transparent = true;
+    mat.polygonOffset = true;
+    mat.polygonOffsetFactor = -2;
+    mat.needsUpdate = true;
+    const low = hard ? V(0, 0.07, 0.085) : V(0, 0.15, 0.21);
+    const c = low.clone().lerp(dtTop, hard ? 0.5 : 0.48);
+    if (!hard) c.add(V(0, -0.006, 0.006));
+    const dir = dtTop.clone().sub(low).normalize();
+    const w = hard ? 0.021 : 0.0325;
+    for (const s of [-1, 1]) {
+      const g = new THREE.PlaneGeometry(hard ? 0.15 : 0.23, hard ? 0.034 : 0.054, 1, 6);
+      const p = g.getAttribute('position');
+      const h = hard ? 0.022 : 0.036;
+      for (let i = 0; i < p.count; i++) p.setZ(i, w * (Math.sqrt(Math.max(0, 1 - (p.getY(i) / h) ** 2)) - 1));
+      g.computeVertexNormals();
+      const m = new THREE.Mesh(g, mat);
+      m.userData.part = 'decal';
+      // Local X runs up the tube on the left side and down it on the right, so both read forwards.
+      const x = dir.clone().multiplyScalar(s > 0 ? -1 : 1);
+      const z = V(s, 0, 0);
+      const y = new THREE.Vector3().crossVectors(z, x);
+      m.quaternion.setFromRotationMatrix(new THREE.Matrix4().makeBasis(x, y, z));
+      m.position.copy(c).setX(s * (w + 0.0012));
+      m.receiveShadow = true;
+      this.group.add(m);
+    }
+  }
+
+  private buildRear(hard: boolean): void {
+    const { spec, def, build } = this;
+    const ax = V(0, spec.rearAxle.y, spec.rearAxle.z);
+    const R = spec.wheelRear;
+    const axX = 0.079;
+    const chainstay = (from: THREE.Vector3, r: number): Geo[] =>
+      [-1, 1].map((s) => {
+        const a = V(0.03 * s, from.y, from.z);
+        return sweep([a, V(0.05 * s, a.y * 0.8 + ax.y * 0.2, a.z - 0.06), V(0.07 * s, a.y * 0.4 + ax.y * 0.6 - 0.004, ax.z * 0.62), V(axX * s, ax.y, ax.z)], [[0, r * 0.9, r * 1.5], [0.35, r * 0.72, r * 1.25], [0.8, r * 0.8, r], [1, r * 0.7, r * 1.25]], 12, 22);
+      });
+    const dropouts = [-1, 1].map((s) => plate([[ax.z - 0.024, ax.y - 0.012], [ax.z - 0.01, ax.y + 0.026], [ax.z + 0.03, ax.y + 0.022], [ax.z + 0.04, ax.y - 0.012], [ax.z + 0.006, ax.y - 0.026]], 0.009, axX * s));
+
+    this.rearFixed = new THREE.Group();
+    this.group.add(this.rearFixed);
+    const guard = (k: Kit): void => {
+      if (!build.accessories.includes('guardR')) return;
+      const g = new THREE.PlaneGeometry(1, 1, 8, 14);
+      const p = g.getAttribute('position');
+      for (let i = 0; i < p.count; i++) {
+        const u = p.getX(i) * 2;
+        const v = p.getY(i) + 0.5;
+        const a = 0.62 - v * 1.75;
+        const q = R + 0.03 - 0.014 * u * u;
+        p.setXYZ(i, u * 0.042 * (1 - 0.3 * v), ax.y + Math.cos(a) * q, ax.z + Math.sin(a) * q);
+      }
+      g.computeVertexNormals();
+      const back = g.clone();
+      const ix = back.index!;
+      for (let i = 0; i < ix.count; i += 3) {
+        const t = ix.getX(i);
+        ix.setX(i, ix.getX(i + 1));
+        ix.setX(i + 1, t);
+      }
+      back.computeVertexNormals();
+      k.add('guards', g, back);
+    };
+
+    if (hard) {
+      const k = new Kit();
+      k.add('swingarm', ...chainstay(V(0, 0.004, -0.018), 0.0095), ...dropouts);
+      for (const s of [-1, 1]) k.add('swingarm', sweep([V(0.012 * s, 0.372, -0.142), V(0.045 * s, 0.3, -0.2), V(0.068 * s, 0.16, -0.31), V(axX * s, ax.y + 0.012, ax.z)], [[0, 0.0075, 0.009], [1, 0.0075, 0.008]], 12, 20));
+      k.add('swingarm', barrel(0.007, 0.085, 0, 0.27, -0.226, 10));
+      k.add('calipers', caliper(axX - 0.03, ax.y + 0.075, ax.z + 0.075, -0.8));
+      k.add('hubs', barrel(0.0075, 0.166, 0, ax.y, ax.z));
+      guard(k);
+      k.flush(this.rearFixed, this.mats);
+      return;
+    }
+
+    const L = LINKAGES[def.id];
+    this.linkage = new Linkage(L, [ax.y, ax.z]);
+    const piv = V(0, L.pivot[0], L.pivot[1]);
+    const inPivot = (g: THREE.Group, y: number, z: number): THREE.Group => {
+      const inner = new THREE.Group();
+      inner.position.set(0, -y, -z);
+      g.add(inner);
+      g.position.set(0, y, z);
+      this.group.add(g);
+      return inner;
+    };
+
+    // Swingarm.
+    this.arm = new THREE.Group();
+    const armK = new Kit();
+    armK.add('swingarm', ...chainstay(piv, 0.0135), ...dropouts, barrel(0.0205, 0.062, 0, piv.y, piv.z));
+    armK.add('swingarm', sweep([V(-0.045, piv.y - 0.002, piv.z - 0.062), V(0, piv.y + 0.002, piv.z - 0.05), V(0.045, piv.y - 0.002, piv.z - 0.062)], [[0, 0.014, 0.012], [1, 0.014, 0.012]], 10, 8));
+    armK.add('calipers', caliper(axX - 0.03, ax.y + 0.07, ax.z + 0.082, -0.9));
+    armK.add('hubs', barrel(0.0075, 0.166, 0, ax.y, ax.z), barrel(0.0095, 0.012, axX + 0.008, ax.y, ax.z), barrel(0.0095, 0.012, -axX - 0.008, ax.y, ax.z));
+    armK.add('hoses', sweep([V(0.056, piv.y + 0.012, piv.z - 0.06), V(0.082, ax.y * 0.5 + piv.y * 0.5 + 0.02, ax.z * 0.6), V(axX - 0.01, ax.y + 0.055, ax.z + 0.12)], [[0, 0.0025, 0.0025], [1, 0.0025, 0.0025]], 6, 16));
+    guard(armK);
+    armK.flush(inPivot(this.arm, piv.y, piv.z), this.mats);
+
+    // Seatstays: hung between axle and rocker, so the group is unit-free and re-aimed each frame.
+    this.stay = new THREE.Group();
+    const S = V(0, L.stay[0], L.stay[1]);
+    const stK = new Kit();
+    for (const s of [-1, 1]) stK.add('swingarm', sweep([V(axX * s, ax.y + 0.014, ax.z), V(0.076 * s, ax.y * 0.65 + S.y * 0.35, ax.z * 0.68 + S.z * 0.32), V(0.056 * s, ax.y * 0.22 + S.y * 0.78, ax.z * 0.22 + S.z * 0.78), V(0.038 * s, S.y, S.z)], [[0, 0.008, 0.0125], [0.5, 0.0078, 0.0115], [1, 0.0085, 0.014]], 12, 22));
+    stK.add('swingarm', sweep([V(-0.057, ax.y * 0.24 + S.y * 0.76, ax.z * 0.24 + S.z * 0.76), V(0.057, ax.y * 0.24 + S.y * 0.76, ax.z * 0.24 + S.z * 0.76)], [[0, 0.009, 0.013], [1, 0.009, 0.013]], 10, 4));
+    stK.add('hubs', barrel(0.0095, 0.094, 0, S.y, S.z), barrel(0.0125, 0.178, 0, ax.y + 0.002, ax.z));
+    stK.flush(inPivot(this.stay, ax.y, ax.z), this.mats);
+
+    // Rocker plates either side.
+    this.rocker = new THREE.Group();
+    const rk = new Kit();
+    const O = L.rockerPivot;
+    const E = L.eye;
+    const hull = roundedTriangle([[O[1], O[0]], [L.stay[1], L.stay[0]], [E[1], E[0]]], 0.0165);
+    const cx = (O[1] + L.stay[1] + E[1]) / 3;
+    const cy = (O[0] + L.stay[0] + E[0]) / 3;
+    for (const s of [-1, 1]) rk.add('link', plate(hull, 0.007, 0.0445 * s, [[cx, cy, 0.0095]]));
+    rk.add('hubs', barrel(0.0085, 0.092, 0, E[0], E[1]), ...[-1, 1].flatMap((s) => [O, L.stay, E].map((q) => barrel(0.0115, 0.004, 0.051 * s, q[0], q[1]))));
+    rk.flush(inPivot(this.rocker, O[0], O[1]), this.mats);
+
+    this.buildShock();
+  }
+
+  private buildShock(): void {
+    const shock = SHOCKS.find((s) => s.id === this.build.shock)!;
+    const L = this.linkage!;
+    L.solve(-this.spec.rear.sag);
+    const full = L.shockLength;
+    L.solve(this.spec.rear.travel - this.spec.rear.sag);
+    const min = L.shockLength;
+    this.mountP.set(0, L.def.mount[0], L.def.mount[1]);
+    const big = shock.id !== 'slx';
+
+    // Body: +Y from the frame mount towards the rocker.
+    this.shockBody = new THREE.Group();
+    const bodyLen = Math.min(min - 0.03, full * 0.56);
+    const k = new Kit();
+    const air = shock.spring === 'air';
+    k.add('shock', barrel(0.0125, 0.024, 0, 0, 0), rod(V(0, 0.006, 0), V(0, 0.034, 0), 0.0185, 0.0205, 18));
+    if (air) {
+      k.add('shock', rod(V(0, 0.03, 0), V(0, bodyLen, 0), 0.0185, 0.0185, 22));
+    } else {
+      k.add('shock', rod(V(0, 0.03, 0), V(0, bodyLen, 0), 0.0165, 0.0165, 20));
+      // Threaded preload collar.
+      k.add('levers', rod(V(0, 0.046, 0), V(0, 0.053, 0), 0.0275, 0.0275, 24));
+    }
+    if (big) {
+      // Piggyback reservoir with adjuster knobs.
+      const z = -0.041;
+      k.add('shock', box(0.024, 0.026, 0.045, 0, 0.022, z * 0.55), rod(V(0, 0.012, z), V(0, Math.min(0.11, bodyLen * 0.85), z), 0.0165, 0.0165, 18));
+      k.add('spring', rod(V(0, 0.05, z), V(0, 0.062, z), 0.0169, 0.0169, 18));
+      k.add('levers', barrel(0.006, 0.03, 0.008, 0.026, z * 0.5, 10));
+    }
+    k.flush(this.shockBody, this.mats);
+    this.shockBody.position.copy(this.mountP);
+    this.group.add(this.shockBody);
+
+    // Shaft and eyelet: +Y from the rocker end back towards the body.
+    this.shaft = new THREE.Group();
+    const sk = new Kit();
+    sk.add('shock', barrel(0.0125, 0.024), rod(V(0, 0.008, 0), V(0, 0.022, 0), 0.013, 0.016, 16));
+    if (air) {
+      const can = full * 0.46;
+      sk.add('spring', sweep([V(0, 0.018, 0), V(0, can, 0)], [[0, 0.021, 0.021], [0.08, 0.0262, 0.0262], [0.9, 0.0262, 0.0262], [1, 0.0225, 0.0225]], 24, 20));
+      sk.add('stanchion', rod(V(0, can * 0.6, 0), V(0, full - 0.06, 0), 0.0178, 0.0178, 20));
+      sk.add('levers', rod(V(0.026, 0.05, 0), V(0.034, 0.05, 0), 0.004, 0.004, 8));
+    } else {
+      sk.add('stanchion', rod(V(0, 0.02, 0), V(0, full - bodyLen + 0.03, 0), 0.0058, 0.0058, 12));
+      sk.add('levers', rod(V(0, 0.022, 0), V(0, 0.027, 0), 0.0275, 0.0275, 24));
+      sk.add('saddle', rod(V(0, 0.027, 0), V(0, 0.045, 0), 0.0105, 0.0075, 12));
+    }
+    sk.flush(this.shaft, this.mats);
+    this.group.add(this.shaft);
+
+    if (!air) {
+      // Coil wound over unit length, squeezed between the two collars.
+      this.springLen = full - 0.08;
+      const turns = 6.5;
+      const steps = 150;
+      class Helix extends THREE.Curve<THREE.Vector3> {
+        constructor(private len: number) {
+          super();
+        }
+        override getPoint(t: number, out = new THREE.Vector3()): THREE.Vector3 {
+          const a = t * turns * Math.PI * 2;
+          return out.set(Math.cos(a) * 0.0245, (t - 0.5) * this.len, Math.sin(a) * 0.0245);
+        }
+      }
+      const g = new THREE.TubeGeometry(new Helix(this.springLen), steps, 0.0052, 8);
+      const m = new THREE.Mesh(g, this.mats.spring);
+      m.userData.part = 'spring';
+      m.castShadow = true;
+      this.coil = new THREE.Group();
+      this.coil.add(m);
+      this.group.add(this.coil);
+    }
+  }
+
+  // --- Drivetrain ---------------------------------------------------------------------------
+
+  private get ringR(): number {
+    return this.def.style === 'dh' ? 0.071 : 0.062;
+  }
+
+  private buildDrivetrain(): void {
+    const { build, def } = this;
+    this.cranks = new THREE.Group();
+    this.group.add(this.cranks);
+    const k = new Kit();
+    const holes: [number, number, number][] = Array.from({ length: 5 }, (_, i) => {
+      const a = (i / 5) * Math.PI * 2;
+      return [Math.cos(a) * this.ringR * 0.66, Math.sin(a) * this.ringR * 0.66, this.ringR * 0.2];
+    });
+    // The drive side is the rider's right.
+    k.add('ring', plate(toothed(32, this.ringR, 0.006), 0.003, -0.051, holes, 0));
+    k.add('cranks', barrel(0.0125, 0.136));
+    for (const s of [-1, 1]) {
+      const pts = [V(0.066 * s, 0, 0), V(0.072 * s, -CRANK * 0.5 * s, 0), V(0.079 * s, -CRANK * s, 0)];
+      const g = sweep([V(0.066 * s, 0.016 * s, 0), ...pts.slice(1), V(0.08 * s, (-CRANK - 0.012) * s, 0)], [[0, 0.008, 0.017], [0.1, 0.0095, 0.018], [0.5, 0.0082, 0.0125], [0.94, 0.0085, 0.013], [1, 0.006, 0.009]], 12, 18);
+      k.add('cranks', g);
+    }
+    k.flush(this.cranks, this.mats);
+    for (const s of [-1, 1]) {
+      const p = new THREE.Group();
+      const pk = new Kit();
+      const w = 0.098;
+      const bars: Geo[] = [box(w, 0.013, 0.012, 0, 0, 0.044), box(w, 0.013, 0.012, 0, 0, -0.044), box(0.012, 0.013, 0.1, w / 2 - 0.006, 0, 0), box(0.012, 0.013, 0.1, -w / 2 + 0.006, 0, 0), barrel(0.0085, w), box(w, 0.009, 0.009, 0, 0, 0.022), box(w, 0.009, 0.009, 0, 0, -0.022)];
+      pk.add('pedals', ...bars);
+      const pins: Geo[] = [];
+      for (const z of [-0.044, 0.044, -0.022, 0.022]) for (const x of [-0.042, -0.014, 0.014, 0.042]) for (const y of [-1, 1]) pins.push(rod(V(x, 0.005 * y, z), V(x, 0.0105 * y, z), 0.0016, 0.0016, 5));
+      pk.add('levers', ...pins);
+      pk.flush(p, this.mats);
+      p.position.set(0.139 * s, -CRANK * s, 0);
+      this.cranks.add(p);
+      this.pedals.push(p);
+    }
+
+    const fixed = new Kit();
+    if (build.accessories.includes('chainguide')) {
+      const a0: [number, number][] = [];
+      for (let i = 0; i <= 14; i++) {
+        const a = -2.7 + (i / 14) * 1.75;
+        a0.push([Math.cos(a) * (this.ringR + 0.014), Math.sin(a) * (this.ringR + 0.014)]);
+      }
+      for (let i = 14; i >= 0; i--) {
+        const a = -2.7 + (i / 14) * 1.75;
+        a0.push([Math.cos(a) * (this.ringR - 0.012), Math.sin(a) * (this.ringR - 0.012)]);
+      }
+      fixed.add('bash', plate(a0, 0.008, -0.061), box(0.026, 0.02, 0.034, -0.051, this.ringR + 0.012, -0.012, 0.15), plate([[-0.03, 0.02], [0.0, 0.035], [-0.004, this.ringR + 0.014], [-0.024, this.ringR + 0.014]], 0.004, -0.042));
+    }
+    if (def.id === 'magpie') {
+      const [y, z] = LINKAGES.magpie.pivot;
+      fixed.add('ring', plate(toothed(16, 0.026, 0.005).map(([pz, py]) => [pz + z + 0.01, py + y + 0.016]), 0.003, -0.051, [], 0));
+    }
+    fixed.flush(this.group, this.mats);
+
+    // Chain runs: top, bottom to lower jockey, and the short loop through the cage.
+    for (let i = 0; i < 4; i++) {
+      const g = new THREE.BoxGeometry(0.007, 1, 0.009);
+      const tex = this.chainTex.clone();
+      tex.repeat.set(1, 16);
+      const mat = this.mats.chain;
+      mat.map = tex;
+      const m = new THREE.Mesh(g, mat);
+      m.userData.part = 'chain';
+      m.castShadow = true;
+      this.chain.push(m);
+      this.group.add(m);
+    }
+    // Derailleur hangs off the dropout and travels with the wheel.
+    this.mech = new THREE.Group();
+    const mk = new Kit();
+    mk.add('mech', sweep([V(-0.083, -0.012, 0.004), V(-0.09, -0.034, -0.004), V(-0.078, -0.06, 0.016)], [[0, 0.009, 0.012], [0.5, 0.013, 0.017], [1, 0.012, 0.015]], 12, 12));
+    for (const x of [-0.068, -0.058]) mk.add('mech', plate([[0.004, -0.05], [0.026, -0.05], [0.052, -0.118], [0.032, -0.13], [0.024, -0.124]], 0.002, x));
+    mk.add('ring', plate(toothed(12, 0.016, 0.004).map(([z, y]) => [z + 0.015, y - 0.062]), 0.0025, -0.063, [], 0), plate(toothed(12, 0.016, 0.004).map(([z, y]) => [z + 0.038, y - 0.114]), 0.0025, -0.063, [], 0));
+    mk.flush(this.mech, this.mats);
+    this.group.add(this.mech);
+  }
+
+  private mech!: THREE.Group;
+
+  // --- Animation ------------------------------------------------------------------------
+
+  poseFrom(sim: BikeSim, crank: number): void {
+    this.pose({ rearX: sim.rear.x, frontX: sim.front.x, rearAngle: sim.rear.angle, frontAngle: sim.front.angle, steer: sim.steer, crank });
+  }
+
+  pose(s: BikePose): void {
+    const { spec, a, b, c } = this;
+    const dy = s.rearX - spec.rear.sag;
+    let ay = spec.rearAxle.y + dy;
+    let az = spec.rearAxle.z;
+    if (this.linkage) {
+      const L = this.linkage;
+      const st = L.solve(dy);
+      [ay, az] = st.axle;
+      this.arm!.rotation.x = st.arm;
+      this.rocker!.rotation.x = st.rocker;
+      const g = this.stay!;
+      g.position.set(0, ay, az);
+      const a0 = Math.atan2(L.def.stay[0] - spec.rearAxle.y, L.def.stay[1] - spec.rearAxle.z);
+      g.rotation.x = a0 - Math.atan2(st.stay[0] - ay, st.stay[1] - az);
+      a.copy(this.mountP);
+      b.set(0, st.eye[0], st.eye[1]);
+      const ang = Math.atan2(b.z - a.z, b.y - a.y);
+      this.shockBody!.rotation.x = ang;
+      this.shaft!.position.copy(b);
+      this.shaft!.rotation.x = ang + Math.PI;
+      if (this.coil) {
+        c.subVectors(b, a).normalize();
+        a.addScaledVector(c, 0.053);
+        b.addScaledVector(c, -0.027);
+        span(this.coil, a, b, false);
+        this.coil.scale.y = a.distanceTo(b) / this.springLen;
+      }
+    } else this.rearFixed.position.y = 0;
+    if (!this.linkage) {
+      ay = spec.rearAxle.y;
+      // A hardtail has no travel: what the physics calls travel is tyre squash, so lift the wheel slightly.
+      ay += Math.max(-0.01, Math.min(0.012, dy * 0.3));
+    }
+    this.rearWheel.position.set(0, ay, az);
+    this.rearWheel.rotation.x = s.rearAngle;
+    this.steer.rotation.y = s.steer;
+    this.lowers.position.y = s.frontX - spec.front.sag;
+    this.frontWheel.rotation.x = s.frontAngle;
+    this.cranks.rotation.x = s.crank;
+    for (const p of this.pedals) p.rotation.x = -s.crank;
+
+    // Chain.
+    this.mech.position.set(0, ay, az);
+    const x = -0.051;
+    const cog = 0.034;
+    const R = this.ringR;
+    const idler = this.def.id === 'magpie';
+    const [t0, t1, t2, t3] = this.chain;
+    if (idler) {
+      const [py, pz] = LINKAGES.magpie.pivot;
+      span(t0, a.set(x, py + 0.044, pz + 0.014), b.set(x, ay + cog, az));
+      span(t3, a.set(x, py + 0.03, pz + 0.034), b.set(x, 0.03, R));
+    } else {
+      span(t0, a.set(x, R, -0.004), b.set(x, ay + cog, az));
+      t3.visible = false;
+    }
+    span(t1, a.set(x, -R, 0.002), b.set(x, ay - 0.13, az + 0.036));
+    span(t2, a.set(x, ay - 0.1, az + 0.046), b.set(x, ay - 0.05, az + 0.004));
+    if (this.mats.chain.map) this.mats.chain.map.offset.y = (s.crank * 32) / (Math.PI * 2) / 2;
+  }
+
+  /** Which paint part a ray hits, for picking parts by clicking the bike. */
+  pick(ray: THREE.Raycaster): PartId | null {
+    for (const h of ray.intersectObject(this.group, true)) if (h.object.userData.part) return h.object.userData.part as PartId;
+    return null;
+  }
+
+  setNumberColour(c: string): void {
+    if (this.numberMesh) (this.numberMesh.material as THREE.MeshStandardMaterial).color.set(c);
+  }
+}
+
+/** Convex outline of three circles of radius r, as [z, y] points. */
+function roundedTriangle(p: [number, number][], r: number): [number, number][] {
+  const pts: [number, number][] = [];
+  for (const [z, y] of p) for (let i = 0; i < 16; i++) pts.push([z + Math.cos((i / 16) * Math.PI * 2) * r, y + Math.sin((i / 16) * Math.PI * 2) * r]);
+  pts.sort((a, b) => a[0] - b[0] || a[1] - b[1]);
+  const cross = (o: [number, number], a: [number, number], b: [number, number]): number => (a[0] - o[0]) * (b[1] - o[1]) - (a[1] - o[1]) * (b[0] - o[0]);
+  const half = (list: [number, number][]): [number, number][] => {
+    const h: [number, number][] = [];
+    for (const q of list) {
+      while (h.length > 1 && cross(h[h.length - 2], h[h.length - 1], q) <= 0) h.pop();
+      h.push(q);
+    }
+    h.pop();
+    return h;
+  };
+  return [...half(pts), ...half([...pts].reverse())];
+}
+

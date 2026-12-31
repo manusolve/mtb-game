@@ -317,75 +317,92 @@ function cutout(w: number, h: number, bg: string, draw: (ctx: CanvasRenderingCon
   return tex;
 }
 
-/** A conifer bough: a twig up the middle with side twigs, all bristling with needles. */
-export function boughTexture(dry = false): THREE.DataTexture {
+/** A conifer bough: a branch with side twigs that fork again, all bristling with short needles. */
+export function boughTexture(): THREE.DataTexture {
   return cutout(
-    256,
-    256,
-    dry ? '#5a4a34' : '#4a6038',
+    512,
+    512,
+    '#46583a',
     (ctx, rnd) => {
       ctx.lineCap = 'round';
-      const needles = (x0: number, y0: number, x1: number, y1: number, len: number): void => {
-        const d = Math.hypot(x1 - x0, y1 - y0);
-        const a = Math.atan2(y1 - y0, x1 - x0);
-        for (let t = 0; t < d; t += 2.6) {
-          const x = x0 + ((x1 - x0) * t) / d;
-          const y = y0 + ((y1 - y0) * t) / d;
+      const twig = (x0: number, y0: number, a: number, len: number, needle: number, depth: number): void => {
+        const bend = (rnd() - 0.5) * 0.5;
+        let x = x0;
+        let y = y0;
+        const tone = 0.7 + rnd() * 0.45;
+        for (let t = 0; t < len; t += 2.1) {
+          const u = t / len;
+          const b = a + bend * u;
+          x += Math.cos(b) * 2.1;
+          y += Math.sin(b) * 2.1;
           for (const side of [-1, 1]) {
-            const b = a + side * (0.55 + rnd() * 0.5);
-            const l = len * (0.6 + rnd() * 0.5) * (1 - 0.4 * (t / d));
-            const k = 0.55 + rnd() * 0.6;
-            ctx.strokeStyle = dry ? `rgb(${122 * k},${100 * k},${70 * k})` : `rgb(${92 * k},${122 * k},${70 * k})`;
-            ctx.lineWidth = 1.7;
+            const na = b + side * (0.5 + rnd() * 0.65);
+            const l = needle * (0.55 + rnd() * 0.6) * (1 - 0.45 * u * u);
+            // New growth at the tips is lighter and yellower.
+            const k = tone * (0.55 + rnd() * 0.4 + 0.28 * u);
+            ctx.strokeStyle = `rgb(${(84 + 26 * u) * k},${(108 + 18 * u) * k},${(68 - 6 * u) * k})`;
+            ctx.lineWidth = 1.35;
             ctx.beginPath();
             ctx.moveTo(x, y);
-            ctx.lineTo(x + Math.cos(b) * l, y + Math.sin(b) * l);
+            ctx.lineTo(x + Math.cos(na) * l, y + Math.sin(na) * l);
             ctx.stroke();
           }
+          if (depth > 0 && t > 10 && t % 16.8 < 2.1) {
+            for (const side of [-1, 1]) if (rnd() < 0.85) twig(x, y, b + side * (0.6 + rnd() * 0.35), (len - t) * (0.3 + rnd() * 0.2) + 8, needle * 0.92, depth - 1);
+          }
         }
-        ctx.strokeStyle = '#4a3826';
-        ctx.lineWidth = 1.6;
-        ctx.beginPath();
-        ctx.moveTo(x0, y0);
-        ctx.lineTo(x1, y1);
-        ctx.stroke();
       };
-      // Root at the bottom centre, tip at the top.
-      for (let i = 0; i < 9; i++) {
-        const t = i / 9;
-        const y = 246 - 205 * t;
+      ctx.strokeStyle = '#4b3b2b';
+      ctx.lineWidth = 4;
+      ctx.beginPath();
+      ctx.moveTo(256, 512);
+      ctx.lineTo(256, 180);
+      ctx.stroke();
+      for (let i = 0; i < 8; i++) {
+        const t = i / 8;
         for (const side of [-1, 1]) {
-          const reach = (104 - 78 * t) * (0.75 + rnd() * 0.3) * (t < 0.12 ? 0.55 : 1);
-          needles(128, y, 128 + side * reach, y - reach * (0.5 + rnd() * 0.25), 12);
+          const reach = (225 - 165 * t) * (0.72 + rnd() * 0.36) * (t < 0.1 ? 0.6 : 1);
+          twig(256, 490 - 400 * t + rnd() * 14, -Math.PI / 2 + side * (0.95 + rnd() * 0.25 - 0.25 * t), reach, 11, 1);
         }
       }
-      needles(128, 252, 128, 14, 13);
+      twig(256, 330, -Math.PI / 2, 300, 12, 1);
     },
-    dry ? 12 : 11,
+    11,
   );
 }
 
 export function grassTexture(): THREE.DataTexture {
   return cutout(
+    512,
     256,
-    128,
-    '#6d7440',
+    '#7c7d4c',
     (ctx, rnd) => {
-      for (let i = 0; i < 100; i++) {
-        const x = 26 + rnd() * 204;
-        const h = 40 + rnd() * 82;
-        const lean = (rnd() - 0.5) * 52;
-        const w = 1.8 + rnd() * 2.4;
-        const k = 0.6 + rnd() * 0.5;
-        const g = ctx.createLinearGradient(0, 128, 0, 128 - h);
-        g.addColorStop(0, `rgb(${62 * k},${70 * k},${34 * k})`);
-        g.addColorStop(1, `rgb(${168 * k},${176 * k},${98 * k})`);
+      for (let i = 0; i < 190; i++) {
+        // Blades thin out and shorten towards the sides so clumps have no hard edge.
+        const u = (rnd() + rnd() + rnd()) / 3;
+        const x = 30 + u * 452;
+        const h = (70 + rnd() * 176) * (1 - 1.1 * Math.abs(u - 0.5));
+        const lean = (u - 0.5) * 190 + (rnd() - 0.5) * 90;
+        const w = 1.5 + rnd() * 2.1;
+        const k = 0.6 + rnd() * 0.55;
+        const dry = rnd() < 0.3;
+        const g = ctx.createLinearGradient(0, 256, 0, 256 - h);
+        g.addColorStop(0, `rgb(${70 * k},${74 * k},${40 * k})`);
+        g.addColorStop(0.6, dry ? `rgb(${170 * k},${156 * k},${102 * k})` : `rgb(${128 * k},${142 * k},${76 * k})`);
+        g.addColorStop(1, dry ? `rgb(${205 * k},${188 * k},${136 * k})` : `rgb(${172 * k},${180 * k},${112 * k})`);
         ctx.fillStyle = g;
         ctx.beginPath();
-        ctx.moveTo(x - w, 128);
-        ctx.quadraticCurveTo(x - w * 0.5 + lean * 0.2, 128 - h * 0.6, x + lean, 128 - h);
-        ctx.quadraticCurveTo(x + w * 0.8 + lean * 0.2, 128 - h * 0.5, x + w, 128);
+        ctx.moveTo(x - w, 256);
+        ctx.quadraticCurveTo(x - w * 0.5 + lean * 0.15, 256 - h * 0.65, x + lean, 256 - h);
+        ctx.quadraticCurveTo(x + w * 0.8 + lean * 0.15, 256 - h * 0.6, x + w, 256);
         ctx.fill();
+        // A few seed heads.
+        if (dry && rnd() < 0.35) {
+          ctx.fillStyle = `rgb(${190 * k},${168 * k},${118 * k})`;
+          ctx.beginPath();
+          ctx.ellipse(x + lean, 256 - h + 4, 2.4, 8, Math.atan2(lean, h), 0, 7);
+          ctx.fill();
+        }
       }
     },
     21,

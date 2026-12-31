@@ -13,7 +13,7 @@ type Rnd = () => number;
 
 /** Foliage cards: no normal flip on back faces, a little light through the leaf, wind sway. */
 function foliageMaterial(map: THREE.Texture, sway: number, alphaTest: number, billboard = false): THREE.MeshStandardMaterial {
-  const mat = new THREE.MeshStandardMaterial({ map, alphaTest, side: THREE.DoubleSide, vertexColors: true, roughness: 0.85 });
+  const mat = new THREE.MeshStandardMaterial({ map, alphaTest, side: THREE.DoubleSide, vertexColors: true, roughness: 0.9, alphaToCoverage: true });
   mat.onBeforeCompile = (sh) => {
     sh.uniforms.uTime = windTime;
     sh.vertexShader = sh.vertexShader.replace('#include <common>', '#include <common>\nuniform float uTime;').replace(
@@ -49,9 +49,13 @@ function foliageMaterial(map: THREE.Texture, sway: number, alphaTest: number, bi
         #if NUM_DIR_LIGHTS > 0
         {
           float through = pow(max(dot(normalize(vViewPosition), -directionalLights[0].direction), 0.0), 3.0);
-          reflectedLight.directDiffuse += directLight.color * diffuseColor.rgb * through * 0.35;
+          reflectedLight.directDiffuse += directLight.color * diffuseColor.rgb * vec3(1.1, 1.0, 0.5) * through * 0.55;
         }
-        #endif`,
+        #endif
+        // Leaves right in front of the lens thin out so they never hide the rider.
+        if (vViewPosition.z < 3.2 && fract(sin(dot(floor(gl_FragCoord.xy), vec2(12.99, 78.23))) * 43758.5) > smoothstep(0.9, 3.2, vViewPosition.z)) discard;
+        reflectedLight.indirectSpecular *= 0.15;
+        reflectedLight.directSpecular *= 0.4;`,
       );
   };
   mat.customProgramCacheKey = () => `foliage${sway}${billboard}`;
@@ -256,7 +260,7 @@ export class Vegetation {
   private buildTrees(renderer: THREE.WebGLRenderer, world: World, theme: Theme): void {
     const leafMap = boughTexture();
     const models = [spruce(mulberry32(7)), pine(mulberry32(8))];
-    const leafMat = foliageMaterial(leafMap, 0.05, 0.35);
+    const leafMat = foliageMaterial(leafMap, 0.05, 0.5);
     const woodMat = new THREE.MeshStandardMaterial({ map: groundTextures().bark, roughness: 0.95, color: 0xa89a8c });
     const far = models.map((m) => ({ geo: impostorGeometry(m), mat: foliageMaterial(bakeImpostor(renderer, m, leafMap), 0, 0.4, true) }));
     const p = { x: 0, y: 0, z: 0, tx: 0, tz: 0 };

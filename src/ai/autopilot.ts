@@ -1,5 +1,5 @@
 import { type BikeSim, type Controls, G, neutralControls } from '../physics/bike';
-import type { Track } from '../world/track';
+import { SURFACES, type Track } from '../world/track';
 
 /**
  * A simple rider: pure-pursuit steering along the centreline and a speed profile limited by
@@ -23,11 +23,14 @@ export class Autopilot {
     this.profile = new Float64Array(n);
     for (let i = 0; i < n; i++) {
       const k = Math.abs(track.curvatureAt(i));
+      const kSigned = track.curvatureAt(i);
+      // Grip left for cornering once the surface, camber and berm are accounted for.
+      const grip = G * (SURFACES[track.surfaceKindAtS(i)].mu * 0.72 - Math.sign(kSigned) * track.camberAt(i) + 0.35 * Math.abs(track.bankAt(i)));
       const rough = track.roughAt(i) > 0.06 ? 0.58 : track.roughAt(i) > 0.02 ? 0.68 : track.widthAt(i) < 0.62 ? 0.62 : track.widthAt(i) < 1 ? 0.85 : 1;
-      this.profile[i] = Math.min(maxSpeed * rough, Math.sqrt(latAccel / Math.max(k, 1e-4)));
+      this.profile[i] = Math.min(maxSpeed * rough, Math.sqrt(Math.min(latAccel, Math.max(1.5, grip)) / Math.max(k, 1e-4)) * (0.35 + 0.65 * rough));
     }
     for (let i = n - 2; i >= 0; i--) {
-      this.profile[i] = Math.min(this.profile[i], Math.sqrt(this.profile[i + 1] ** 2 + 2 * brakeDecel));
+      this.profile[i] = Math.min(this.profile[i], Math.sqrt(this.profile[i + 1] ** 2 + 2 * Math.max(0.9, brakeDecel - 7 * Math.max(0, track.elevAt(i - 4) - track.elevAt(i + 4)) / 8)));
     }
   }
 

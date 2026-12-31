@@ -9,7 +9,11 @@
  *
  * Units are SI. Axes of the bike frame: +X left, +Y up, +Z forward; origin at the bottom bracket.
  */
+import { Vector3 } from 'three';
+import { type BikeSpec, DEFAULT_SPEC, type SuspensionSpec } from '../bike/spec';
 import type { Surface } from '../world/track';
+import { JOINTS, riderPose } from './pose';
+import { Ragdoll } from './ragdoll';
 
 export interface Terrain {
   heightAt(x: number, z: number): number;
@@ -48,27 +52,15 @@ export type SimEvent =
 
 export const G = 9.81;
 export const M_RIDER = 78;
-export const M_BIKE = 16;
-export const M = M_RIDER + M_BIKE;
-const RM = M_RIDER / M;
-export const WHEEL_R = 0.372;
-export const WHEELBASE = 1.27;
-const I_PITCH = 30;
-const I_YAW = 9;
-const I_ROLL = 13;
 const I_WHEEL = 0.16;
 /** Combined centre of mass in the bike frame with the rider in the neutral attack position. */
 const COM_Y = 0.665;
 const COM_Z = 0.075;
-export const REAR_AXLE = { y: 0.027, z: -0.445 };
-export const FRONT_AXLE = { y: 0.027, z: 0.825 };
-const HEAD_ANGLE = (63.5 * Math.PI) / 180;
-/** Fork axis (direction the front axle moves when the fork compresses). */
-export const FORK_AXIS = { y: Math.sin(HEAD_ANGLE), z: -Math.cos(HEAD_ANGLE) };
-export const TRAVEL = 0.2;
-export const SAG_FRONT = 0.05;
-export const SAG_REAR = 0.06;
-const PROGRESSION = 0.5;
+/** Centre of mass of the bare bike, used once the rider has parted company with it. */
+const BIKE_COM_Y = 0.26;
+const BIKE_COM_Z = 0.14;
+/** Extra leg damping when the rider is soaking up the trail rather than pushing. */
+const LEG = 1100;
 const K_BUMP = 250000;
 export const S_MIN = -0.3;
 export const S_MAX = 0.1;
@@ -84,10 +76,11 @@ for (let k = 0; k < N_SAMPLES; k++) {
   SAMPLE_SIN.push(Math.sin((k - 4) * SAMPLE_STEP));
 }
 
-function springCurve(k: number, x: number): number {
-  const r = x / TRAVEL;
-  let f = k * x * (1 + PROGRESSION * r * r * r);
-  if (x > TRAVEL) f += K_BUMP * (x - TRAVEL);
+function springCurve(w: Wheel, x: number): number {
+  const { travel, progression } = w.sus;
+  const r = x / travel;
+  let f = w.k * x * (1 + progression * r * r * r);
+  if (x > travel) f += K_BUMP * (x - travel);
   return f;
 }
 
@@ -125,18 +118,17 @@ export class Wheel {
   cy = 0;
   cz = 0;
   surface: Surface | null = null;
+  readonly k: number;
   constructor(
     readonly front: boolean,
-    readonly k: number,
-    readonly cComp: number,
-    readonly cReb: number,
-  ) {}
+    readonly sus: SuspensionSpec,
+    /** Spring rate that gives the intended sag under `staticLoad`. */
+    staticLoad: number,
+    readonly r: number,
+  ) {
+    this.k = staticLoad / (sus.sag * (1 + sus.progression * (sus.sag / sus.travel) ** 3));
+  }
 }
-
-const STATIC_FRONT = (M * G * (COM_Z - REAR_AXLE.z)) / WHEELBASE;
-const STATIC_REAR = M * G - STATIC_FRONT;
-const K_FRONT = STATIC_FRONT / FORK_AXIS.y / (SAG_FRONT * (1 + PROGRESSION * (SAG_FRONT / TRAVEL) ** 3));
-const K_REAR = STATIC_REAR / (SAG_REAR * (1 + PROGRESSION * (SAG_REAR / TRAVEL) ** 3));
 
 /** Points on bike and rider (bike frame) that end the run if they touch the ground. */
 const BODY_POINTS: [number, number, number, boolean][] = [
@@ -146,13 +138,15 @@ const BODY_POINTS: [number, number, number, boolean][] = [
   [-0.38, 0.72, 0.52, false],
 ];
 
-/** Contact spheres used once the bike is tumbling: x, y, z, radius. */
-const WRECK_POINTS: [number, number, number, number][] = [
-  [0, REAR_AXLE.y, REAR_AXLE.z, WHEEL_R],
-  [0, FRONT_AXLE.y, FRONT_AXLE.z, WHEEL_R],
-  [0.38, 0.72, 0.52, 0.04],
-  [-0.38, 0.72, 0.52, 0.04],
-  [0, 0.5, -0.22, 0.08],
+/** Hard points of the bare bike that hit the ground in a crash: x, y, z. */
+const WRECK_POINTS: [number, number, number][] = [
+  [0.4, 0.72, 0.47],
+  [-0.4, 0.72, 0.47],
+  [0.07, 0.52, -0.3],
+  [-0.07, 0.52, -0.3],
+  [0.19, -0.1, 0.12],
+  [-0.19, 0.1, -0.12],
+  [0, -0.06, 0],
 ];
 
 export class BikeSim {
@@ -178,13 +172,24 @@ export class BikeSim {
   /** Steering angle at the bars (rad, + = left). */
   steer = 0;
   crank = 0;
-  readonly rear = new Wheel(false, K_REAR, 560, 1350);
-  readonly front = new Wheel(true, K_FRONT, 460, 950);
+  spec!: BikeSpec;
+  rear!: Wheel;
+  front!: Wheel;
+  private M = 0;
+  private RM = 0;
+  private iPitch = 30;
+  private iYaw = 9;
+  private iRoll = 13;
+  /** Steering quickness relative to a neutral bike: short wheelbase and little trail turn in faster. */
+  private agility = 1;
 
   crashed = false;
   crashReason: CrashReason | null = null;
   /** Free-flying rider after a crash. */
-  ragdoll = { x: 0, y: 0, z: 0, vx: 0, vy: 0, vz: 0, spin: 0, angle: 0, ax: 1, az: 0 };
+  readonly ragdoll = new Ragdoll();
+  /** Crank angle as drawn, so the ragdoll starts exactly where the rider was. */
+  crankPose = Math.PI / 2;
+  private pose = Array.from({ length: JOINTS }, () => new Vector3());
 
   // Telemetry for rendering, audio and HUD.
   speed = 0;
@@ -201,7 +206,7 @@ export class BikeSim {
 
   private steerIn = 0;
   private sCmd = 0;
-  private fuFilt = M * G;
+  private fuFilt = 0;
   private overload = 0;
   private maxWhip = 0;
   private takeoffX = 0;
@@ -227,7 +232,28 @@ export class BikeSim {
   private Ty = 0;
   private Tz = 0;
 
-  constructor(private terrain: Terrain) {}
+  constructor(
+    private terrain: Terrain,
+    spec: BikeSpec = DEFAULT_SPEC,
+  ) {
+    this.setSpec(spec);
+  }
+
+  setSpec(spec: BikeSpec): void {
+    this.spec = spec;
+    this.M = M_RIDER + spec.mass;
+    this.RM = M_RIDER / this.M;
+    const load = this.M * G;
+    const front = (load * (COM_Z - spec.rearAxle.z)) / spec.wheelbase;
+    this.front = new Wheel(true, spec.front, front / spec.forkAxis.y, spec.wheelFront);
+    this.rear = new Wheel(false, spec.rear, load - front, spec.wheelRear);
+    // Wheels are the bike's far-flung mass, so its share of inertia goes with wheelbase squared.
+    const k = (spec.mass / 16) * (spec.wheelbase / 1.27) ** 2;
+    this.iPitch = 24 + 6 * k;
+    this.iYaw = 4 + 5 * k;
+    this.iRoll = 11 + 2 * (spec.mass / 16);
+    this.agility = clamp((1.27 / spec.wheelbase) ** 1.6 * (0.133 / spec.trail) ** 0.6, 0.7, 1.4);
+  }
 
   setTerrain(t: Terrain): void {
     this.terrain = t;
@@ -239,10 +265,10 @@ export class BikeSim {
     const dl = Math.hypot(dirX, dirZ);
     dirX /= dl;
     dirZ /= dl;
-    const rxw = x + dirX * REAR_AXLE.z;
-    const rzw = z + dirZ * REAR_AXLE.z;
-    const fxw = x + dirX * FRONT_AXLE.z;
-    const fzw = z + dirZ * FRONT_AXLE.z;
+    const rxw = x + dirX * this.spec.rearAxle.z;
+    const rzw = z + dirZ * this.spec.rearAxle.z;
+    const fxw = x + dirX * this.spec.frontAxle.z;
+    const fzw = z + dirZ * this.spec.frontAxle.z;
     const hr = t.heightAt(rxw, rzw);
     const hf = t.heightAt(fxw, fzw);
     let Fx = fxw - rxw;
@@ -260,10 +286,10 @@ export class BikeSim {
     const Uy = Fz * Lx - Fx * Lz;
     const Uz = Fx * 0 - Fy * Lx;
     this.setBasis(Lx, 0, Lz, Ux, Uy, Uz, Fx, Fy, Fz);
-    const bbH = WHEEL_R - REAR_AXLE.y;
-    const ox = rxw + Fx * -REAR_AXLE.z + Ux * bbH;
-    const oy = hr + Fy * -REAR_AXLE.z + Uy * bbH;
-    const oz = rzw + Fz * -REAR_AXLE.z + Uz * bbH;
+    const bbH = this.spec.bb;
+    const ox = rxw + Fx * -this.spec.rearAxle.z + Ux * bbH;
+    const oy = hr + Fy * -this.spec.rearAxle.z + Uy * bbH;
+    const oz = rzw + Fz * -this.spec.rearAxle.z + Uz * bbH;
     this.px = ox + Ux * COM_Y + Fx * COM_Z;
     this.py = oy + Uy * COM_Y + Fy * COM_Z;
     this.pz = oz + Uz * COM_Y + Fz * COM_Z;
@@ -272,10 +298,10 @@ export class BikeSim {
     this.vz = Fz * speed;
     this.wx = this.wy = this.wz = 0;
     this.s = this.sd = this.sCmd = this.shift = this.steer = this.steerIn = 0;
-    this.rear.x = SAG_REAR;
-    this.front.x = SAG_FRONT;
+    this.rear.x = this.spec.rear.sag;
+    this.front.x = this.spec.front.sag;
     for (const w of [this.rear, this.front]) {
-      w.spin = speed / WHEEL_R;
+      w.spin = speed / w.r;
       w.grounded = true;
       w.locked = false;
       w.load = 0;
@@ -290,7 +316,7 @@ export class BikeSim {
     this.flying = false;
     this.airTime = 0;
     this.loadFactor = 1;
-    this.fuFilt = M * G;
+    this.fuFilt = this.M * G;
     this.overload = 0;
     this.maxWhip = 0;
     this.speed = speed;
@@ -348,8 +374,8 @@ export class BikeSim {
 
   /** Bike-frame point -> world position. */
   toWorld(x: number, y: number, z: number, out: { x: number; y: number; z: number }): void {
-    const cy = y - (COM_Y + RM * this.s);
-    const cz = z - (COM_Z + RM * this.shift);
+    const cy = y - (this.crashed ? BIKE_COM_Y : COM_Y + this.RM * this.s);
+    const cz = z - (this.crashed ? BIKE_COM_Z : COM_Z + this.RM * this.shift);
     out.x = this.px + this.lx * x + this.ux * cy + this.fx * cz;
     out.y = this.py + this.ly * x + this.uy * cy + this.fy * cz;
     out.z = this.pz + this.lz * x + this.uz * cy + this.fz * cz;
@@ -372,7 +398,8 @@ export class BikeSim {
     const { lx, ly, lz, ux, uy, uz, fx, fy, fz } = this;
 
     // --- Rider inputs -> actuators -------------------------------------------------------
-    this.steerIn += clamp(c.steer - this.steerIn, -9 * dt, 9 * dt);
+    const quick = 9 * this.agility;
+    this.steerIn += clamp(c.steer - this.steerIn, -quick * dt, quick * dt);
     const brakeF = clamp(c.brakeFront, 0, 1);
     const brakeR = clamp(c.brakeRear, 0, 1);
     const shiftTarget = clamp(c.lean, -1, 1) * 0.16 - 0.09 * brakeF + 0.05 * clamp(c.pedal, 0, 1);
@@ -405,29 +432,29 @@ export class BikeSim {
     // Steering: the rider asks for a path curvature, leans the bike towards the matching lean
     // angle, and the bars follow the curvature that keeps the current lean in balance.
     const v2 = Math.max(vf * vf, 0.25);
-    const kMax = Math.min(1 / 2.4, (G * Math.tan(MAX_LEAN)) / v2);
+    const kMax = Math.min((1 / 2.4) * (1.27 / this.spec.wheelbase), (G * Math.tan(MAX_LEAN)) / v2);
     const kWant = -this.steerIn * kMax;
     const leanTarget = clamp(Math.atan((vf * vf * kWant) / G), -MAX_LEAN, MAX_LEAN);
     const blend = smoothstep(1.5, 5, vf);
     const kBal = (G * Math.tan(clamp(lean, -1.1, 1.1))) / Math.max(vf * vf, 2.25);
     const kCmd = kWant + (kBal - kWant) * blend;
-    let steerTarget = Math.atan(WHEELBASE * kCmd);
+    let steerTarget = Math.atan(this.spec.wheelbase * kCmd);
 
     // Bike origin (bottom bracket) and velocity bookkeeping.
-    const comY = COM_Y + RM * this.s;
-    const comZ = COM_Z + RM * this.shift;
+    const comY = COM_Y + this.RM * this.s;
+    const comZ = COM_Z + this.RM * this.shift;
     const ox = this.px - ux * comY - fx * comZ;
     const oy = this.py - uy * comY - fy * comZ;
     const oz = this.pz - uz * comY - fz * comZ;
     // Frame velocity offset caused by the rider moving on the bike.
-    const rvx = -ux * RM * this.sd;
-    const rvy = -uy * RM * this.sd;
-    const rvz = -uz * RM * this.sd;
+    const rvx = -ux * this.RM * this.sd;
+    const rvy = -uy * this.RM * this.sd;
+    const rvz = -uz * this.RM * this.sd;
 
     // Counter-steer into a rear slide, as the front wheel's trail would.
     {
-      const ry = REAR_AXLE.y - comY;
-      const rz = REAR_AXLE.z - comZ;
+      const ry = this.spec.rearAxle.y - comY;
+      const rz = this.spec.rearAxle.z - comZ;
       const rxw = ux * ry + fx * rz;
       const ryw = uy * ry + fy * rz;
       const rzw = uz * ry + fz * rz;
@@ -443,7 +470,7 @@ export class BikeSim {
       }
     }
     steerTarget = clamp(steerTarget, -0.72, 0.72);
-    this.steer += (steerTarget - this.steer) * (1 - Math.exp(-dt / 0.045));
+    this.steer += (steerTarget - this.steer) * (1 - Math.exp((-dt * this.agility) / 0.045));
 
     // Drivetrain and brakes.
     const pedal = clamp(c.pedal, 0, 1);
@@ -456,7 +483,7 @@ export class BikeSim {
       drive *= 0.15 + 0.85 * smoothstep(0, 110, this.front.load);
     }
     this.pedalling = pedal > 0.02 && this.rear.grounded;
-    if (pedal > 0.02) this.crank += dt * clamp((vf / WHEEL_R) * 0.42, 4, 12.5);
+    if (pedal > 0.02) this.crank += dt * clamp((vf / this.rear.r) * 0.42, 4, 12.5);
     // The rider eases off the front brake as the rear wheel goes light.
     const otb = this.rear.grounded || !this.front.grounded ? smoothstep(15, 170, this.rear.load) : 0.15;
     const brakeTqF = brakeF * 335 * (this.front.grounded ? otb : 1);
@@ -466,12 +493,12 @@ export class BikeSim {
     this.Tx = this.Ty = this.Tz = 0;
 
     const flick = clamp(c.flick, -1, 1);
-    this.wheelForces(this.rear, dt, ox, oy, oz, rvx, rvy, rvz, drive * WHEEL_R, brakeTqR, 1 - 0.55 * Math.abs(flick));
+    this.wheelForces(this.rear, dt, ox, oy, oz, rvx, rvy, rvz, drive * this.spec.pedal * this.rear.r, brakeTqR, 1 - 0.55 * Math.abs(flick));
     this.wheelForces(this.front, dt, ox, oy, oz, rvx, rvy, rvz, 0, brakeTqF, 1);
 
     const totalN = this.rear.load + this.front.load;
-    this.gForce = totalN / (M * G);
-    this.loadFactor += (clamp(totalN / (0.4 * M * G), 0, 1) - this.loadFactor) * (1 - Math.exp(-dt / 0.04));
+    this.gForce = totalN / (this.M * G);
+    this.loadFactor += (clamp(totalN / (0.4 * this.M * G), 0, 1) - this.loadFactor) * (1 - Math.exp(-dt / 0.04));
 
     // --- Rider on their legs ---------------------------------------------------------------
     const Fu = this.Fx * ux + this.Fy * uy + this.Fz * uz;
@@ -480,16 +507,16 @@ export class BikeSim {
     const sTarget = pump > 0 ? pump * (S_MAX - 0.01) : pump * -(S_MIN + 0.03);
     // Legs move the body at a finite rate, which also spreads each push through the compression.
     this.sCmd += clamp(sTarget - this.sCmd, -2.2 * dt, 2.2 * dt);
-    let legs = this.fuFilt * RM + 9000 * (this.sCmd - this.s) - 560 * this.sd;
+    let legs = this.fuFilt * this.RM + 9000 * (this.sCmd - this.s) - (560 + LEG * (1 - Math.abs(pump))) * this.sd;
     legs = clamp(legs, -260, 2600);
     if (this.s > S_MAX) legs -= 60000 * (this.s - S_MAX) + 700 * Math.max(this.sd, 0);
     else if (this.s < S_MIN) legs += 60000 * (S_MIN - this.s) - 700 * Math.min(this.sd, 0);
-    const sdd = legs * (1 / M_RIDER + 1 / M_BIKE) - Fu / M_BIKE;
+    const sdd = legs * (1 / M_RIDER + 1 / this.spec.mass) - Fu / this.spec.mass;
     this.sd += sdd * dt;
     this.s += this.sd * dt;
 
     // --- Gravity and aerodynamic drag ----------------------------------------------------
-    this.Fy -= M * G;
+    this.Fy -= this.M * G;
     const cda = CD_A - 0.25 * clamp(-this.s, 0, 0.3);
     const drag = 0.5 * RHO * cda * speed;
     this.Fx -= drag * this.vx;
@@ -505,7 +532,8 @@ export class BikeSim {
 
     // On the ground: balance (stands in for counter-steering and hip movement).
     // Positive rotation about the forward axis tips the bike to the right, i.e. reduces lean.
-    let tRoll = -clamp(5200 * (leanTarget - lean) + 1350 * wRoll, -1500, 1500) * load;
+    const ag = this.agility;
+    let tRoll = -clamp(5200 * ag * (leanTarget - lean) + 1350 * Math.sqrt(ag) * wRoll, -1500 * ag, 1500 * ag) * load;
     let tYaw = flick * 280 * load;
     let tPitch = leanIn * 260 * load;
 
@@ -530,7 +558,7 @@ export class BikeSim {
     this.whipAngle = whip;
     if (air > 0.01) {
       const whipTarget = flick * 1.25;
-      tYaw += clamp(440 * (whipTarget - whip) - 100 * wYaw, -170, 170) * air * (vh > 1.5 ? 1 : 0);
+      tYaw += clamp(640 * (whipTarget - whip) - 112 * wYaw, -240, 240) * air * (vh > 1.5 ? 1 : 0);
       const rollTarget = -0.45 * flick - 0.3 * this.steerIn;
       tRoll -= clamp(470 * (rollTarget - lean) + 125 * wRoll, -130, 130) * air;
       const arc = vh > 1.5 ? Math.atan2(this.vy, vh) : pitchUp;
@@ -543,13 +571,13 @@ export class BikeSim {
     this.Tz += lz * tPitch + uz * tYaw + fz * tRoll;
 
     // --- Integrate ---------------------------------------------------------------------
-    this.vx += (this.Fx / M) * dt;
-    this.vy += (this.Fy / M) * dt;
-    this.vz += (this.Fz / M) * dt;
+    this.vx += (this.Fx / this.M) * dt;
+    this.vy += (this.Fy / this.M) * dt;
+    this.vz += (this.Fz / this.M) * dt;
     this.px += this.vx * dt;
     this.py += this.vy * dt;
     this.pz += this.vz * dt;
-    this.integrateRotation(dt, I_PITCH, I_YAW, I_ROLL);
+    this.integrateRotation(dt, this.iPitch, this.iYaw, this.iRoll);
 
     // --- Air / landing bookkeeping -----------------------------------------------------
     const bothOff = !this.rear.grounded && !this.front.grounded;
@@ -600,15 +628,15 @@ export class BikeSim {
     // Suspension axis and fully-extended axle position.
     let dy: number, dz: number, ay: number, az: number;
     if (w.front) {
-      dy = FORK_AXIS.y;
-      dz = FORK_AXIS.z;
-      ay = FRONT_AXLE.y - dy * SAG_FRONT;
-      az = FRONT_AXLE.z - dz * SAG_FRONT;
+      dy = this.spec.forkAxis.y;
+      dz = this.spec.forkAxis.z;
+      ay = this.spec.frontAxle.y - dy * w.sus.sag;
+      az = this.spec.frontAxle.z - dz * w.sus.sag;
     } else {
       dy = 1;
       dz = 0;
-      ay = REAR_AXLE.y - SAG_REAR;
-      az = REAR_AXLE.z;
+      ay = this.spec.rearAxle.y - w.sus.sag;
+      az = this.spec.rearAxle.z;
     }
     const Dx = ux * dy + fx * dz;
     const Dy = uy * dy + fy * dz;
@@ -654,8 +682,8 @@ export class BikeSim {
     for (let k = 0; k < N_SAMPLES; k++) {
       // Centre sample first so we can skip the rest when well clear of the ground.
       const idx = k === 0 ? 4 : k <= 4 ? k - 1 : k;
-      const cs = SAMPLE_COS[idx] * WHEEL_R;
-      const sn = SAMPLE_SIN[idx] * WHEEL_R;
+      const cs = SAMPLE_COS[idx] * w.r;
+      const sn = SAMPLE_SIN[idx] * w.r;
       const sxp = Ax + dwx * cs + twx * sn;
       const syp = Ay + dwy * cs + twy * sn;
       const szp = Az + dwz * cs + twz * sn;
@@ -673,7 +701,7 @@ export class BikeSim {
     // Suspension: the (massless) wheel follows the ground; it can only extend as fast as the
     // spring can push through the rebound damper.
     const prev = w.x;
-    const extendRate = springCurve(w.k, prev) / w.cReb + 0.3;
+    const extendRate = springCurve(w, prev) / (0.7 * w.sus.reb) + 0.4;
     let x = Math.max(xReq, prev - extendRate * dt, 0);
     const wasGrounded = w.grounded;
     let Fs = 0;
@@ -683,12 +711,12 @@ export class BikeSim {
       w.grounded = true;
       const xd = (x - prev) / dt;
       let damp: number;
-      if (xd >= 0) damp = xd < 1.2 ? w.cComp * xd : w.cComp * (1.2 + 0.35 * (xd - 1.2));
-      else damp = w.cReb * xd;
-      if (x > TRAVEL) damp += 2500 * Math.max(xd, 0);
-      Fs = Math.max(0, springCurve(w.k, x) + damp);
+      if (xd >= 0) damp = xd < 1.2 ? w.sus.comp * xd : w.sus.comp * (1.2 + 0.35 * (xd - 1.2));
+      else damp = w.sus.reb * xd;
+      if (x > w.sus.travel) damp += 2500 * Math.max(xd, 0);
+      Fs = Math.max(0, springCurve(w, x) + damp);
     }
-    if (x > TRAVEL + 0.06) x = TRAVEL + 0.06;
+    if (x > w.sus.travel + 0.06) x = w.sus.travel + 0.06;
     w.x = x;
 
     if (!w.grounded || Fs <= 0) {
@@ -774,16 +802,17 @@ export class BikeSim {
 
     const surf = t.surfaceAt(cx, cz);
     w.surface = surf;
-    const mu = surf.mu;
+    const soft = surf.kind === 'loose' || surf.kind === 'offtrack' || surf.kind === 'roots';
+    const mu = surf.mu * (soft ? this.spec.gripSoft : this.spec.gripHard);
     const cap = mu * Fn;
 
     // Longitudinal: assume the tyre rolls without slipping and find the force that requires;
     // if that exceeds the available grip the tyre slips (spins up or locks).
     const before = w.spin;
-    const wGround = vLong / WHEEL_R;
+    const wGround = vLong / w.r;
     const ref = Math.abs(before) > 0.05 ? before : wGround;
     const brakeDir = Math.tanh(ref / 0.6);
-    const stick = (driveTq - brakeTq * brakeDir - (I_WHEEL * (wGround - before)) / dt) / WHEEL_R;
+    const stick = (driveTq - brakeTq * brakeDir - (I_WHEEL * (wGround - before)) / dt) / w.r;
     let Flong: number;
     let spin: number;
     if (Math.abs(stick) <= cap) {
@@ -791,7 +820,7 @@ export class BikeSim {
       spin = wGround;
     } else {
       Flong = Math.sign(stick) * cap;
-      spin = before + (dt * (driveTq - brakeTq * brakeDir - Flong * WHEEL_R)) / I_WHEEL;
+      spin = before + (dt * (driveTq - brakeTq * brakeDir - Flong * w.r)) / I_WHEEL;
       if (brakeTq > 0 && spin * wGround <= 0) spin = 0;
     }
     w.spin = spin;
@@ -820,7 +849,7 @@ export class BikeSim {
       Flat = muLat * Fn * tyreCurve(demand) * Math.sqrt(Math.max(0, 1 - 0.85 * used * used));
       w.slide = Math.abs(demand) > 2.2 ? Math.abs(vLat) : 0;
     }
-    Flong -= surf.rr * Fn * Math.tanh(vLong / 0.5);
+    Flong -= surf.rr * this.spec.roll * Fn * Math.tanh(vLong / 0.5);
 
     const Fwx = nx * Fn + tlx * Flong + ttx * Flat;
     const Fwy = ny * Fn + tly * Flong + tty * Flat;
@@ -883,7 +912,7 @@ export class BikeSim {
       }
     }
     // Sustained overload: suspension and legs are bottomed out and the hit goes into the rider.
-    if (totalN > 10.5 * M * G) this.overload += dt;
+    if (totalN > 10.5 * this.M * G) this.overload += dt;
     else this.overload = 0;
     if (this.overload > 0.012) {
       this.crash('impact');
@@ -891,7 +920,7 @@ export class BikeSim {
     }
     if (t.obstacleAt) {
       const o = this.obs;
-      this.toWorld(0, FRONT_AXLE.y, FRONT_AXLE.z, p);
+      this.toWorld(0, this.spec.frontAxle.y, this.spec.frontAxle.z, p);
       const hitFront = t.obstacleAt(p.x, p.z, 0.12, o);
       const hit = hitFront || t.obstacleAt(this.px, this.pz, 0.28, o);
       if (hit) {
@@ -912,110 +941,160 @@ export class BikeSim {
 
   crash(reason: CrashReason): void {
     if (this.crashed) return;
-    this.crashed = true;
-    this.crashReason = reason;
     this.flying = false;
     this.airborne = false;
-    const p = this.nTmp;
-    this.toWorld(0, 0.8 + this.s, 0, p);
-    const r = this.ragdoll;
-    r.x = p.x;
-    r.y = p.y;
-    r.z = p.z;
-    // The rider keeps going while the bike stops underneath them.
-    r.vx = this.vx * 1.02 + this.ux * 1.2;
-    r.vy = this.vy + 1.6;
-    r.vz = this.vz * 1.02 + this.uz * 1.2;
-    r.ax = this.lx;
-    r.az = this.lz;
-    r.spin = 5 + Math.min(6, this.speed * 0.4);
-    r.angle = 0;
-    this.vx *= 0.75;
-    this.vz *= 0.75;
+
+    // Hand the rider over to the ragdoll in the exact pose and motion they were in.
+    const doll = this.ragdoll;
+    riderPose(this, this.crankPose, this.pose);
+    const at = (v: { x: number; y: number; z: number }, out: Vector3): void => {
+      const rx = v.x - this.px;
+      const ry = v.y - this.py;
+      const rz = v.z - this.pz;
+      out.set(this.vx + this.wy * rz - this.wz * ry, this.vy + this.wz * rx - this.wx * rz, this.vz + this.wx * ry - this.wy * rx);
+    };
+    for (let i = 0; i < JOINTS; i++) {
+      const l = this.pose[i];
+      this.toWorld(l.x, l.y, l.z, doll.pos[i]);
+      at(doll.pos[i], doll.vel[i]);
+    }
+    doll.start();
+
+    // From here on the body being simulated is the bare bike about its own centre of mass.
+    const c = new Vector3();
+    const v = new Vector3();
+    this.toWorld(0, BIKE_COM_Y, BIKE_COM_Z, c);
+    at(c, v);
+    this.crashed = true;
+    this.crashReason = reason;
+    this.px = c.x;
+    this.py = c.y;
+    this.pz = c.z;
+    this.vx = v.x;
+    this.vy = v.y;
+    this.vz = v.z;
+    if (reason === 'tree') {
+      // The front wheel stops; what is left of the momentum swings the back end round.
+      const vn = this.vx * this.obs.nx + this.vz * this.obs.nz;
+      this.vx -= 1.15 * vn * this.obs.nx;
+      this.vz -= 1.15 * vn * this.obs.nz;
+      const spin = clamp(-vn * 0.6, 0, 6);
+      this.wx += this.lx * spin * 0.7;
+      this.wz += this.lz * spin * 0.7;
+      this.wy += (this.fx * this.obs.nz - this.fz * this.obs.nx > 0 ? 1 : -1) * spin * 0.5;
+    }
     this.events.push({ type: 'crash', reason });
   }
 
-  /** Post-crash: the bike tumbles as a bare rigid body and the rider flies on as a ragdoll. */
+  private wreckContact(p: { x: number; y: number; z: number }, rolling: number): void {
+    const t = this.terrain;
+    const pen0 = t.heightAt(p.x, p.z) - p.y;
+    if (pen0 <= 0) return;
+    const n = this.nTmp;
+    t.normalAt(p.x, p.z, n);
+    const pen = Math.min(0.12, pen0 * n.y);
+    const rx = p.x - this.px;
+    const ry = p.y - this.py;
+    const rz = p.z - this.pz;
+    const vx = this.vx + this.wy * rz - this.wz * ry;
+    const vy = this.vy + this.wz * rx - this.wx * rz;
+    const vz = this.vz + this.wx * ry - this.wy * rx;
+    const vn = vx * n.x + vy * n.y + vz * n.z;
+    const fn = clamp(9000 * pen - 110 * vn, 0, 2600);
+    let tx = vx - n.x * vn;
+    let ty = vy - n.y * vn;
+    let tz = vz - n.z * vn;
+    if (rolling > 0) {
+      // A wheel still rolls along its own plane.
+      const f = (tx * this.fx + ty * this.fy + tz * this.fz) * 0.92 * rolling;
+      tx -= this.fx * f;
+      ty -= this.fy * f;
+      tz -= this.fz * f;
+    }
+    const tl = Math.hypot(tx, ty, tz);
+    const ff = tl > 1e-3 ? (-0.6 * fn * Math.min(1, tl / 0.4)) / tl : 0;
+    const fx = n.x * fn + tx * ff;
+    const fy = n.y * fn + ty * ff;
+    const fz = n.z * fn + tz * ff;
+    this.Fx += fx;
+    this.Fy += fy;
+    this.Fz += fz;
+    this.Tx += ry * fz - rz * fy;
+    this.Ty += rz * fx - rx * fz;
+    this.Tz += rx * fy - ry * fx;
+  }
+
+  /** Post-crash: the bike tumbles as a bare rigid body and the rider is a ragdoll. */
   private stepWreck(dt: number): void {
     this.updateAxes();
     const t = this.terrain;
-    const p = this.nTmp;
+    const p = { x: 0, y: 0, z: 0 };
+    const m = this.spec.mass;
     this.Fx = 0;
-    this.Fy = -M_BIKE * G;
+    this.Fy = -m * G;
     this.Fz = 0;
     this.Tx = this.Ty = this.Tz = 0;
-    const n = { x: 0, y: 1, z: 0 };
-    for (const [bx, by, bz, rad] of WRECK_POINTS) {
+    for (const [bx, by, bz] of WRECK_POINTS) {
       this.toWorld(bx, by, bz, p);
-      const pen = t.heightAt(p.x, p.z) - (p.y - rad);
-      if (pen <= 0) continue;
-      t.normalAt(p.x, p.z, n);
-      const rx = p.x - this.px;
-      const ry = p.y - this.py;
-      const rz = p.z - this.pz;
-      const vx = this.vx + this.wy * rz - this.wz * ry;
-      const vy = this.vy + this.wz * rx - this.wx * rz;
-      const vz = this.vz + this.wx * ry - this.wy * rx;
-      const vn = vx * n.x + vy * n.y + vz * n.z;
-      const fn = Math.max(0, 9000 * pen - 260 * vn);
-      const tx = vx - n.x * vn;
-      const ty = vy - n.y * vn;
-      const tz = vz - n.z * vn;
-      const tl = Math.hypot(tx, ty, tz);
-      const ff = tl > 1e-3 ? (-0.7 * fn * Math.min(1, tl / 0.5)) / tl : 0;
-      const fx = n.x * fn + tx * ff;
-      const fy = n.y * fn + ty * ff;
-      const fz = n.z * fn + tz * ff;
-      this.Fx += fx;
-      this.Fy += fy;
-      this.Fz += fz;
-      this.Tx += ry * fz - rz * fy;
-      this.Ty += rz * fx - rx * fz;
-      this.Tz += rx * fy - ry * fx;
+      this.wreckContact(p, 0);
     }
-    this.vx += (this.Fx / M_BIKE) * dt;
-    this.vy += (this.Fy / M_BIKE) * dt;
-    this.vz += (this.Fz / M_BIKE) * dt;
+    for (const w of [this.rear, this.front]) {
+      const a = w.front ? this.spec.frontAxle : this.spec.rearAxle;
+      // Lowest point of the wheel's disc, whichever way the bike is lying.
+      const k = this.ly;
+      let dx = k * this.lx;
+      let dy = -1 + k * this.ly;
+      let dz = k * this.lz;
+      const l = Math.hypot(dx, dy, dz);
+      this.toWorld(0, a.y, a.z, p);
+      if (t.obstacleAt?.(p.x, p.z, 0.25, this.obs)) {
+        const { nx, nz, pen } = this.obs;
+        this.px += nx * pen * 0.5;
+        this.pz += nz * pen * 0.5;
+        const vn = this.vx * nx + this.vz * nz;
+        if (vn < 0) {
+          this.vx -= 1.2 * vn * nx;
+          this.vz -= 1.2 * vn * nz;
+        }
+      }
+      if (l > 0.05) {
+        dx *= w.r / l;
+        dy *= w.r / l;
+        dz *= w.r / l;
+        this.wreckContact({ x: p.x + dx, y: p.y + dy, z: p.z + dz }, Math.max(0, 1 - Math.abs(k) * 1.6));
+      } else {
+        for (const s of [-1, 1]) this.wreckContact({ x: p.x + this.fx * w.r * s, y: p.y + this.fy * w.r * s - 0.03, z: p.z + this.fz * w.r * s }, 0);
+      }
+    }
+    this.vx += (this.Fx / m) * dt;
+    this.vy += (this.Fy / m) * dt;
+    this.vz += (this.Fz / m) * dt;
     this.px += this.vx * dt;
     this.py += this.vy * dt;
     this.pz += this.vz * dt;
-    const damp = 1 - 0.6 * dt;
+    const damp = 1 - 0.5 * dt;
     this.wx *= damp;
     this.wy *= damp;
     this.wz *= damp;
-    this.integrateRotation(dt, 5, 2.5, 3.5);
+    const wl = Math.hypot(this.wx, this.wy, this.wz);
+    if (wl > 14) {
+      this.wx *= 14 / wl;
+      this.wy *= 14 / wl;
+      this.wz *= 14 / wl;
+    }
+    this.integrateRotation(dt, 2.6, 2.3, 0.9);
     for (const w of [this.rear, this.front]) {
-      w.spin *= 1 - 1.5 * dt;
+      w.spin *= 1 - 0.5 * dt;
       w.angle += w.spin * dt;
       w.x += (0 - w.x) * (1 - Math.exp(-dt * 8));
       w.load = 0;
       w.slide = 0;
       w.grounded = false;
     }
+    this.steer += (0.5 * Math.sign(this.ly || 1) - this.steer) * (1 - Math.exp(-dt * 2.5));
     this.speed = Math.hypot(this.vx, this.vy, this.vz);
     this.gForce = 0;
     this.loadFactor = 0;
-
-    const r = this.ragdoll;
-    r.vy -= G * dt;
-    r.x += r.vx * dt;
-    r.y += r.vy * dt;
-    r.z += r.vz * dt;
-    const pen = t.heightAt(r.x, r.z) + 0.3 - r.y;
-    if (pen > 0) {
-      t.normalAt(r.x, r.z, n);
-      r.y += pen;
-      const vn = r.vx * n.x + r.vy * n.y + r.vz * n.z;
-      if (vn < 0) {
-        r.vx -= n.x * vn * 1.25;
-        r.vy -= n.y * vn * 1.25;
-        r.vz -= n.z * vn * 1.25;
-      }
-      const f = Math.exp(-dt * 3.2);
-      r.vx *= f;
-      r.vz *= f;
-      r.spin = Math.hypot(r.vx, r.vy, r.vz) * 1.6;
-    }
-    r.angle += r.spin * dt;
+    this.ragdoll.step(dt, t);
   }
 }

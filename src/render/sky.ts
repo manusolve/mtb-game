@@ -26,10 +26,11 @@ export class Sky {
         sunColor: { value: new THREE.Color(theme.sunColor) },
         sunDir: { value: sun },
         cover: { value: theme.clouds },
+        neutral: { value: 0 },
       },
       vertexShader: 'varying vec3 vDir; void main(){ vDir = position; gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0); }',
       fragmentShader: `
-        uniform vec3 top, horizon, sunColor, sunDir; uniform float cover; varying vec3 vDir;
+        uniform vec3 top, horizon, sunColor, sunDir; uniform float cover, neutral; varying vec3 vDir;
         ${NOISE}
         void main(){
           vec3 d = normalize(vDir);
@@ -53,6 +54,7 @@ export class Sky {
             disc *= 1.0 - m;
           }
           c += sunColor * disc * 24.0;
+          c = mix(c, vec3(dot(c, vec3(0.3, 0.55, 0.15))) * vec3(1.03, 1.0, 0.93), neutral);
           gl_FragColor = vec4(c, 1.0);
         }`,
     });
@@ -68,7 +70,10 @@ export class Sky {
     ground.position.y = -3;
     env.add(envDome, ground);
     const pmrem = new THREE.PMREMGenerator(renderer);
+    // Skylight reaching the ground is filtered by cloud and canopy, so it is less blue.
+    mat.uniforms.neutral.value = 0.62;
     this.environment = pmrem.fromScene(env, 0.02, 0.1, 100).texture;
+    mat.uniforms.neutral.value = 0;
     pmrem.dispose();
 
     this.group.add(dome, this.range(theme, 3300, 520, 0.5, 11, -2), this.range(theme, 2500, 250, 0.2, 29, -1.5), this.range(theme, 1500, 110, 0.42, 47, -1, -150), this.range(theme, 1100, 90, 0.3, 83, -0.5, -210));

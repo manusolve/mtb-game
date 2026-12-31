@@ -64,6 +64,10 @@ function groundMaterial(theme: Theme, far: boolean): THREE.MeshStandardMaterial 
         `{
           vec2 p = vWorld.xz;
           vec4 d = tile(tDirt, p, 0.42), l = tile(tLitter, p, 0.5), g = tile(tTurf, p, 0.55), r = tile(tRock, p, 0.45);
+          // Fine grit so stone and dirt hold up close to the camera.
+          float grit = texture2D(tRock, p * 2.7).a;
+          r.rgb *= 0.55 + 0.9 * grit; r.a = mix(r.a, grit, 0.4);
+          d.rgb *= 0.8 + 0.4 * grit;
           vec4 w = vSplat + 0.0001;
           vec4 h = vec4(d.a, l.a, g.a, r.a) * 0.55 + w * 1.4;
           h *= step(0.004, vSplat);

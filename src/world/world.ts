@@ -116,7 +116,7 @@ export class World implements Terrain {
       for (let i = 0; i < count; i++) {
         const s = track.sMin + rnd() * span;
         const forest = track.forestAt(s);
-        const clear = track.widthAt(s) + 1.05 + 2.6 * (1 - forest);
+        const clear = track.widthAt(s) + 1.15 + Math.abs(track.curvatureAt(s)) * 6 + 2.6 * (1 - forest);
         const lo = Math.max(tMin, clear);
         const u = rnd();
         const t = (rnd() < 0.5 ? -1 : 1) * (lo + (tMax - lo) * u * (0.45 + 0.55 * u));
@@ -132,7 +132,10 @@ export class World implements Terrain {
         // Saplings mixed in among the full-grown trees.
         const young = rnd() < 0.22;
         const scale = young ? 0.25 + rnd() * 0.3 : 0.72 + rnd() * 0.6;
-        const species = rnd() < theme.speciesMix ? 0 : 1;
+        // Low boughs are kept clear of the trail, so what stands beside it is bare-trunked pine.
+        const gap = Math.abs(t) - track.widthAt(s);
+        if (young && gap < 2.2) continue;
+        const species = gap > 4.6 && rnd() < theme.speciesMix * 1.25 ? 0 : 1;
         this.trees.push({ x, y: track.heightAt(x, z) - 0.12, z, scale, rot: rnd() * Math.PI * 2, tint: rnd(), species, s, near });
         if (near && Math.abs(t) < 16) this.addTrunk(x, z, 0.2 * scale);
       }

@@ -68,6 +68,8 @@ function rockMaterial(theme: Theme): THREE.MeshStandardMaterial {
         {
           vec3 w = pow(abs(normalize(vN)), vec3(4.0)); w /= w.x + w.y + w.z;
           vec4 r = texture2D(tRock, vP.zy * 0.8) * w.x + texture2D(tRock, vP.xz * 0.8) * w.y + texture2D(tRock, vP.xy * 0.8) * w.z;
+          float grit = texture2D(tRock, (vP.xz + vP.y * 0.7) * 3.1).a;
+          r.rgb *= 0.55 + 0.9 * grit; r.a = mix(r.a, grit, 0.4);
           float m = smoothstep(0.55, 0.95, normalize(vN).y + (r.a - 0.5) * 0.9) * 0.55;
           diffuseColor.rgb = mix(diffuseColor.rgb * r.rgb, moss, m);
           rH = r.a * 0.03;
