@@ -140,9 +140,28 @@ export class World implements Terrain {
         if (near && Math.abs(t) < 16) this.addTrunk(x, z, 0.2 * scale);
       }
     };
-    place(3.4, 0, 42, true);
-    place(3.2, 42, 130, false);
-    place(2.2, 130, 330, false);
+    place(4.6, 0, 42, true);
+    place(4.4, 42, 130, false);
+    place(2.8, 130, 330, false);
+
+    // Crags: stacked boulders out on the hillside, to give an open slope some shape.
+    if (theme.outcrops) {
+      for (let s0 = track.sMin; s0 < track.sMax; s0 += 14) {
+        const s = s0 + rnd() * 14;
+        const t = (rnd() < 0.5 ? -1 : 1) * (9 + rnd() * rnd() * 45);
+        track.pointAt(s, p);
+        const cx = p.x + p.tz * t;
+        const cz = p.z - p.tx * t;
+        const big = 1.4 + rnd() * 2.4;
+        if (track.distanceBrute(cx, cz) < 5 + big * 2.5) continue;
+        for (let i = 0; i < 7; i++) {
+          const size = i === 0 ? big : big * (0.3 + rnd() * 0.5);
+          const x = cx + (i ? (rnd() - 0.5) * big * 2.4 : 0);
+          const z = cz + (i ? (rnd() - 0.5) * big * 2.4 : 0);
+          this.rocks.push({ x, y: track.heightAt(x, z) + size * 0.15, z, sx: size, sy: size * (0.7 + rnd() * 0.7), sz: size * (0.8 + rnd() * 0.4), rot: rnd() * 6.28, s });
+        }
+      }
+    }
 
     // Bedrock features sit among boulders that shoulder right up to the tread.
     for (const { s: fs, f } of track.features) {

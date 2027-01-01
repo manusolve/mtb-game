@@ -244,6 +244,27 @@ export class Scenery {
         logs.push(this.log(v(x, track.heightAt(x, z) + r * 0.5, z), v(x2, track.heightAt(x2, z2) + r * 0.5, z2), r, 12));
       }
     }
+    // Dead snags standing bare and silver on the open hill.
+    if (this.world.level.theme.outcrops) {
+      for (let i = 0; i < track.length / 8; i++) {
+        const s = rnd() * track.length;
+        track.pointAt(s, p);
+        const t = (rnd() < 0.5 ? -1 : 1) * (track.widthAt(s) + 3 + rnd() * 22);
+        const [x, z] = this.side(p, t);
+        if (track.distanceBrute(x, z) < track.widthAt(s) + 2.8) continue;
+        const y = track.heightAt(x, z);
+        const h = 2.5 + rnd() * 5;
+        const top = v(x + (rnd() - 0.5) * 0.7, y + h, z + (rnd() - 0.5) * 0.7);
+        const foot = v(x, y - 0.3, z);
+        logs.push(this.log(foot, top, 0.12 + rnd() * 0.12, 7));
+        for (let k = 0; k < 4; k++) {
+          const at = foot.clone().lerp(top, 0.4 + rnd() * 0.55);
+          const a = rnd() * 6.3;
+          const l = 0.4 + rnd() * 1.3;
+          logs.push(this.log(at, v(at.x + Math.cos(a) * l, at.y + l * (0.2 + rnd() * 0.7), at.z + Math.sin(a) * l), 0.035, 5));
+        }
+      }
+    }
     if (logs.length) this.add(mergeGeometries(logs)!, this.barkMat);
     if (planks.length) this.add(mergeGeometries(planks)!, this.wood);
   }
@@ -305,7 +326,7 @@ export class Scenery {
     geo.setAttribute('uv', new THREE.Float32BufferAttribute(uv, 2));
     geo.setIndex(idx);
     geo.computeVertexNormals();
-    const colour = this.world.level.grade === 'black' ? '#1f55b5' : '#c22a22';
+    const colour = { flow: '#d6402f', black: '#1f55b5', double: '#c22a22' }[this.world.level.grade];
     const tex = clothTexture(
       (ctx, w, h) => {
         ctx.fillStyle = '#eceae4';

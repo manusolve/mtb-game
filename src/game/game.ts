@@ -3,7 +3,7 @@ import { Autopilot } from '../ai/autopilot';
 import { GameAudio } from '../audio/audio';
 import { Input } from '../input/input';
 import { BikeSim, type Controls, neutralControls } from '../physics/bike';
-import { J } from '../physics/pose';
+import { J, sprintRock } from '../physics/pose';
 import { BikeModel } from '../render/bikeModel';
 import { Garage } from '../render/garage';
 import { RiderModel } from '../render/riderModel';
@@ -18,6 +18,8 @@ import { type LevelRecord, loadBikeId, loadBuild, loadRecord, saveRecord } from 
 import { Ui } from '../ui/ui';
 import { LEVELS } from '../world/levels';
 import { World } from '../world/world';
+import { feet, loadSettings, saveSettings, VIEWS } from '../ui/settings';
+import { pumpHelp, steerHelp } from './assists';
 import { CrashCam } from './crashCam';
 
 const DT = 1 / 240;
@@ -58,7 +60,8 @@ export class Game {
   private input = new Input();
   private audio = new GameAudio();
   private panel = new GaragePanel(loadBuild(loadBikeId()));
-  private ui = new Ui(LEVELS, this.panel);
+  private settings = loadSettings();
+  private ui = new Ui(LEVELS, this.panel, this.settings);
   private garage: Garage;
   private inGarage = false;
   private crashCam = new CrashCam();
@@ -96,8 +99,8 @@ export class Game {
   private currQ = new THREE.Quaternion();
   private renderPos = new THREE.Vector3();
   private renderQ = new THREE.Quaternion();
+  private rockQ = new THREE.Quaternion();
   // Camera rig.
-  private firstPerson = false;
   private camPos = new THREE.Vector3();
   private camLook = new THREE.Vector3();
   private camDir = new THREE.Vector3(0, 0, 1);
@@ -158,6 +161,8 @@ export class Game {
       this.startRun(i);
     };
     this.ui.onNavigate = () => this.audio.click();
+    this.ui.onSettings = () => this.applySettings();
+    this.applySettings();
     this.ui.onAction = (act) => {
       this.audio.click();
       if (act === 'resume') this.setPaused(false);
@@ -220,7 +225,7 @@ export class Game {
     this.post.useGlow = this.quality > 0;
     this.camera.aspect = w / h;
     this.camera.updateProjectionMatrix();
-    this.garage.inset = Math.min(0.6, (440 + 0.042 * w) / w);
+    this.garage.inset = w > 960 ? 0.42 : 0.58;
     this.garage.resize(w / h);
     this.dust.setViewportHeight(h);
   }
@@ -279,7 +284,7 @@ export class Game {
     this.record = loadRecord(LEVELS[i].id);
     this.leaveGarage();
     this.model.group.visible = this.rider.group.visible = true;
-    this.rider.setFirstPerson(this.firstPerson);
+    this.rider.setFirstPerson(this.helmetView);
     this.placeAt(0, 0);
     this.state = 'countdown';
     this.paused = false;
@@ -293,7 +298,7 @@ export class Game {
     this.offTimer = 0;
     this.dust.clear();
     this.input.clearActions();
-    this.autopilot = this.demo ? new Autopilot(track, i === 0 ? 11 : 9) : null;
+    this.autopilot = this.demo ? new Autopilot(track, LEVELS[i].grade === 'flow' ? 12 : i === 1 ? 11 : 9) : null;
     this.ui.showRide(LEVELS[i]);
     this.input.blockCrouch();
   }
@@ -301,8 +306,15 @@ export class Game {
   private setPaused(p: boolean): void {
     if (this.state !== 'riding' && this.state !== 'countdown') return;
     this.paused = p;
-    if (p) this.ui.showPause();
-    else this.ui.hideOverlays();
+    if (p) {
+      this.ui.showPause({
+        level: LEVELS[this.active],
+        time: this.time,
+        speed: this.topSpeed,
+        crashes: this.crashes,
+        progress: this.progress / this.world.track.length,
+      });
+    } else this.ui.hideOverlays();
     this.input.blockCrouch();
     this.input.clearActions();
   }
@@ -314,8 +326,18 @@ export class Game {
     this.offTimer = 0;
     this.ui.crash(false);
     this.input.blockCrouch();
-    this.rider.setFirstPerson(this.firstPerson);
+    this.rider.setFirstPerson(this.helmetView);
     if (this.autopilot) this.autopilot.s = this.progress;
+  }
+
+  private get helmetView(): boolean {
+    return VIEWS[this.settings.view] === 'Helmet';
+  }
+
+  private applySettings(): void {
+    this.sim.airHelp = this.settings.airHelp;
+    this.rider.setFirstPerson(this.helmetView && !this.sim.crashed);
+    this.camSnap = true;
   }
 
   private frame(now: number): void {
@@ -381,6 +403,7 @@ export class Game {
     }
     if (this.paused) {
       if (input.take('back')) this.setPaused(false);
+      else if (input.take('restart')) this.startRun(this.active);
       this.audio.update(this.sim, false);
       return;
     }
@@ -390,9 +413,11 @@ export class Game {
         return;
       }
       if (input.take('camera')) {
-        this.firstPerson = !this.firstPerson;
-        this.rider.setFirstPerson(this.firstPerson && !this.sim.crashed);
-        this.camSnap = true;
+        this.settings.view = (this.settings.view + 1) % VIEWS.length;
+        saveSettings(this.settings);
+        this.ui.refreshSettings();
+        this.applySettings();
+        this.ui.view(VIEWS[this.settings.view]);
       }
     }
 
@@ -400,7 +425,7 @@ export class Game {
     const c = this.controls;
     if (sim.crashed && this.state === 'riding') {
       dt *= this.crashCam.timeScale;
-      if (this.crashCam.elapsed > 0.35 && (input.take('reset') || input.take('confirm'))) this.respawn();
+      if (this.crashCam.elapsed > 0.35 && input.take('reset')) this.respawn();
     }
     if (this.state === 'countdown') {
       this.countdown -= dt;
@@ -422,6 +447,10 @@ export class Game {
       }
       if (input.take('reset') && this.time > 0.5) this.respawn();
       Object.assign(c, this.autopilot ? this.autopilot.update(sim) : input.controls);
+      if (!this.autopilot) {
+        if (this.settings.pumpHelp) pumpHelp(sim, this.world, c);
+        if (this.settings.steerHelp) steerHelp(sim, this.world.track, c);
+      }
       this.time += dt;
     } else {
       // Finished: roll out and stop.
@@ -448,7 +477,7 @@ export class Game {
     this.emitDust(dt);
     this.dust.update(dt);
     this.animate(dt);
-    this.blurSpeed += ((sim.crashed ? 0 : Math.max(0, Math.min(1, (sim.speed - 6) / 12))) - this.blurSpeed) * Math.min(1, dt * 4);
+    this.blurSpeed += ((sim.crashed ? 0 : Math.max(0, Math.min(1, (sim.speed - 4) / 9))) - this.blurSpeed) * Math.min(1, dt * 4);
     if (sim.crashed && this.state === 'riding') this.updateCrash(real);
     else this.updateChaseCamera(dt);
     this.audio.update(sim, true);
@@ -470,6 +499,13 @@ export class Game {
     if (!sim.crashed) sim.crankPose = this.crank;
     this.model.group.position.copy(this.renderPos);
     this.model.group.quaternion.copy(this.renderQ);
+    const rock = sim.crashed ? 0 : sprintRock(sim, this.crank);
+    if (rock !== 0) {
+      // Rock about the line through the tyres, not the bottom bracket.
+      const bb = sim.spec.bb;
+      this.model.group.position.add(this.v1.set(-bb * Math.sin(rock), bb * (Math.cos(rock) - 1), 0).applyQuaternion(this.renderQ));
+      this.model.group.quaternion.multiply(this.rockQ.setFromAxisAngle(this.v1.set(0, 0, 1), rock));
+    }
     this.model.poseFrom(sim, this.crank);
     if (sim.crashed) this.rider.crash(sim.ragdoll.pos);
     else this.rider.ride(sim, this.crank, this.renderPos, this.renderQ);
@@ -561,7 +597,7 @@ export class Game {
         this.burst(sim.rear.cx, sim.rear.cy, sim.rear.cz, Math.round(10 + e.impact * 6), 1.2 + e.impact * 0.3);
         if (this.state === 'riding' && e.airTime > 0.75) {
           const whip = e.whip > 0.45 ? `Whip ${Math.round((e.whip * 180) / Math.PI)}°` : '';
-          this.ui.toast(whip || `${e.distance.toFixed(1)} m`, whip ? `${e.distance.toFixed(1)} m, ${e.airTime.toFixed(2)} s` : `${e.airTime.toFixed(2)} s in the air`);
+          this.ui.toast(whip || feet(e.distance), whip ? `${feet(e.distance)}, ${e.airTime.toFixed(2)} s` : `${e.airTime.toFixed(2)} s in the air`);
         }
       } else if (e.type === 'crash') {
         this.audio.crash();
@@ -672,13 +708,14 @@ export class Game {
     else want.set(f.x, 0, f.z).normalize();
     if (!sim.crashed) {
       if (this.camSnap) this.camDir.copy(want);
-      else this.camDir.lerp(want, 1 - Math.exp(-dt * 5)).normalize();
+      else this.camDir.lerp(want, 1 - Math.exp(-dt * 8)).normalize();
     }
     this.shake = Math.max(0, this.shake - dt * 3.5);
     const rough = sim.crashed ? 0 : Math.min(1, sim.speed / 16) * 0.012;
     const sh = this.shake * 0.09 + rough;
 
-    if (this.firstPerson && !sim.crashed) {
+    const view = sim.crashed ? 'Chase' : VIEWS[this.settings.view];
+    if (view === 'Helmet') {
       const head = this.rider.headWorld(this.v3);
       cam.position.copy(head).addScaledVector(this.camDir, 0.12);
       cam.position.y += 0.08;
@@ -687,21 +724,31 @@ export class Game {
       this.camLook.y += 10 * Math.tan(pitch) - 1.2;
       cam.up.set(0, 1, 0).applyAxisAngle(this.camDir, -sim.leanAngle * 0.55);
       cam.lookAt(this.camLook);
-      cam.fov += (78 + Math.min(14, sim.speed * 0.8) - cam.fov) * Math.min(1, dt * 4);
+      cam.fov += (84 + Math.min(18, sim.speed) - cam.fov) * Math.min(1, dt * 4);
     } else {
-      const dist = 3.7 + Math.min(1.3, sim.speed * 0.07);
+      // Distance back, height, look-ahead, lens and how much the lens widens per m/s.
+      const rig = {
+        Chase: [3.1 + Math.min(0.6, sim.speed * 0.035), 0.95, 3.2, 63, 1.8],
+        Close: [2.2, 0.55, 3.6, 70, 1.8],
+        High: [6.2, 3.1, 3, 54, 1],
+        // Three-quarter view from close by, inside the course tape.
+        Side: [1.5, 1.1, 0.5, 52, 0.9],
+      }[view];
+      const [dist, height, ahead, lens, widen] = rig;
       const target = this.v3.copy(focus).addScaledVector(this.camDir, -dist);
-      target.y += 1.15;
-      const ground = world.heightAt(target.x, target.z) + 0.75;
+      // The side view stands off to the rider's left.
+      if (view === 'Side') (target.x += this.camDir.z * 2), (target.z -= this.camDir.x * 2);
+      target.y += height;
+      const ground = world.heightAt(target.x, target.z) + (view === 'Close' ? 0.5 : 0.75);
       if (target.y < ground) target.y = ground;
       if (this.camSnap) this.camPos.copy(target);
       else {
-        const k = 1 - Math.exp(-dt * (sim.crashed ? 1.5 : 7));
+        const k = 1 - Math.exp(-dt * (sim.crashed ? 1.5 : 11));
         this.camPos.lerp(target, k);
         const g2 = world.heightAt(this.camPos.x, this.camPos.z) + 0.6;
         if (this.camPos.y < g2) this.camPos.y = g2;
       }
-      const look = this.v2.copy(focus).addScaledVector(this.camDir, sim.crashed ? 0 : 2.6);
+      const look = this.v2.copy(focus).addScaledVector(this.camDir, sim.crashed ? 0 : ahead);
       if (this.camSnap) this.camLook.copy(look);
       else this.camLook.lerp(look, 1 - Math.exp(-dt * 12));
       cam.position.copy(this.camPos);
@@ -709,7 +756,7 @@ export class Game {
       cam.position.y += (Math.random() - 0.5) * sh;
       cam.up.set(0, 1, 0).applyAxisAngle(this.camDir, -sim.leanAngle * 0.12);
       cam.lookAt(this.camLook);
-      cam.fov += (60 + Math.min(20, sim.speed * 1.1) - cam.fov) * Math.min(1, dt * 3);
+      cam.fov += (lens + Math.min(28, sim.speed * widen) - cam.fov) * Math.min(1, dt * 3);
     }
     cam.updateProjectionMatrix();
     this.camSnap = false;

@@ -409,6 +409,30 @@ export function grassTexture(): THREE.DataTexture {
   );
 }
 
+/** A clump of small broad leaves, drawn pale so each bush can take its own tint. */
+export function leafTexture(): THREE.DataTexture {
+  return cutout(
+    256,
+    256,
+    '#8a9470',
+    (ctx, rnd) => {
+      for (let i = 0; i < 620; i++) {
+        // Denser towards the middle and base, ragged at the rim.
+        const a = rnd() * Math.PI * 2;
+        const r = rnd() ** 0.6 * 112;
+        const x = 128 + Math.cos(a) * r;
+        const y = 142 + Math.sin(a) * r * 0.92;
+        const k = (0.55 + 0.45 * (i / 620)) * (0.85 + rnd() * 0.3);
+        ctx.fillStyle = `rgb(${196 * k},${214 * k},${164 * k})`;
+        ctx.beginPath();
+        ctx.ellipse(x, y, 7 + rnd() * 6, 3 + rnd() * 3, rnd() * 3.2, 0, 7);
+        ctx.fill();
+      }
+    },
+    41,
+  );
+}
+
 /** One fern frond, root at the bottom. */
 export function fernTexture(): THREE.DataTexture {
   return cutout(

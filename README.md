@@ -13,22 +13,32 @@ npm run dev
 
 ## Trails
 
-- **Pinewood Flow**: hand-cut forest singletrack with roots, two rock gardens, drops and a few built jumps.
-- **Black Ridge**: an exposed race track with rock steps, blind rolls, stacked drops, off-camber roots and a gap.
+- **Bluebell Run** (red / blue flow): smooth and fast, with berms, rollers, friendly jumps and two small drops.
+- **Pinewood Flow** (black): forest singletrack with roots, two rock gardens, drops and built jumps.
+- **Black Ridge** (double black): an exposed race track with rock steps, blind rolls, stacked drops, off-camber roots and a gap.
 
 ## Controls
+
+The game is designed around an Xbox controller. The keyboard works as a fallback.
 
 | | Gamepad | Keyboard |
 |---|---|---|
 | Steer | Left stick | A D |
 | Shift weight | Left stick up / down | I K |
-| Pedal | RT | W |
+| Sprint | RT | W |
 | Brake | LT (X or LB rear, RB front) | S (Shift or X rear) |
-| Flick the back end | Right stick sideways | Q E |
+| Back end | Right stick: push right and the rear goes left | Q E |
 | Pump | Right stick up / down | Hold and release Space |
 | Bunny hop | Hold A to crouch, release | Hold Space to crouch, release |
-| Respawn, restart, pause | Y, Back, Start | R, Backspace, Esc |
-| Camera, sound | D-pad up, none | C, M |
+| Get back on | B | R |
+| Change view | Y | C |
+| Restart, pause | View, Menu | Backspace, Esc |
+| Menus | LB / RB pages, LT / RT garage sections, A choose, B back | Q / E, Z / X, Enter |
+| Sound | none | M |
+
+## Settings
+
+Speed in km/h or mph, air help, pumping help, steering help and camera view (chase, close, high, helmet, side). They are on the Settings page and the pause screen. Jump lengths are shown in feet; everything else is metric.
 
 ## Garage
 

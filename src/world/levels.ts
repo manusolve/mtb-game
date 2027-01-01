@@ -29,6 +29,10 @@ export interface Theme {
   speciesMix: number;
   foliage: [number, number];
   rockDensity: number;
+  /** Two tints for the bushes in the undergrowth. */
+  scrub: [number, number];
+  /** 1 to stand crags and dead snags on the hillside, 0 for none. */
+  outcrops: number;
   farMountains: number;
   snow: number;
 }
@@ -37,13 +41,52 @@ export interface LevelDef {
   id: string;
   name: string;
   difficulty: string;
-  grade: 'black' | 'double';
+  grade: 'flow' | 'black' | 'double';
   description: string;
   /** Medal times in seconds: gold, silver, bronze. */
   medals: [number, number, number];
   theme: Theme;
   seed: number;
   build: () => Track;
+}
+
+/** Flow trail: wide, smooth and fast, all berms, rollers and jumps you can roll. */
+function bluebell(): Track {
+  const b = new TrackBuilder({
+    terrain: { seed: 29, slope: 0.17, bigAmp: 2.2, bigLen: 130, detailAmp: 0.4, valley: 0.00012 },
+    halfWidth: 1.25,
+    blendWidth: 5,
+    chatter: 0.006,
+  });
+  b.forest(0.5).width(1.6).straight(40);
+  b.straight(40, [[8, rollers(3, 9, 0.35)]]);
+  b.forest(1).width(1.3).turn(60, 20, 1).straight(12).turn(-110, 17, 1);
+  b.straight(44, [[8, table(0.8, 18, 4, 20)]]);
+  b.checkpoint();
+  b.turn(100, 16, 1).straight(10).turn(-90, 16, 1);
+  b.straight(50, [[6, rollers(4, 8, 0.4)]]);
+  b.turn(70, 18, 1);
+  b.straight(34, [[8, drop(0.6, 9)]]);
+  b.checkpoint();
+  b.forest(0.55).turn(-80, 20, 1).straight(8).turn(85, 17, 1);
+  b.straight(76, [
+    [8, table(0.8, 18, 4.5, 20)],
+    [46, table(0.9, 18, 5, 20)],
+  ]);
+  b.turn(-105, 17, 1);
+  b.checkpoint();
+  b.forest(1).straight(46, [[6, rollers(3, 10, 0.5)]]);
+  b.turn(95, 16, 1).straight(10).turn(-75, 19, 1);
+  b.straight(36, [[8, drop(0.8, 10)]]);
+  b.turn(60, 22, 0.9);
+  b.checkpoint();
+  // Home straight.
+  b.forest(0.45).width(1.7).turn(-45, 26, 0.9);
+  b.straight(90, [
+    [10, table(0.9, 18, 5.5, 20)],
+    [54, rollers(3, 9, 0.4)],
+  ]);
+  return b.build();
 }
 
 /** Hand-cut forest singletrack: roots, tight trees, rock, with a few built jumps between. */
@@ -58,17 +101,17 @@ function pinewood(): Track {
   // Straight into the trees and onto roots.
   b.forest(1).width(0.65).surface('roots').rough(0.04);
   b.straight(46, [], 1 / 17);
-  b.turn(58, 9, 0.35).straight(20, [], 1 / 20);
-  b.rough(0).surface('hardpack').turn(-96, 7.5, 0.7);
+  b.turn(58, 14, 0.35).straight(20, [], 1 / 34);
+  b.rough(0).surface('hardpack').turn(-96, 12, 0.7);
   b.straight(30, [[8, drop(0.8, 9)]]);
   b.checkpoint();
   // First rock garden, pinched between boulders.
-  b.width(0.8).surface('rock').rough(0.085);
-  b.straight(38, [], 1 / 30);
-  b.rough(0).surface('hardpack').turn(72, 9, 0.6);
-  b.width(0.55).bridge(15, 1.7, 0.6);
-  b.width(0.65).straight(26, [], 1 / 18);
-  b.turn(-64, 8, 0.5);
+  b.width(0.85).surface('rock').rough(0.07);
+  b.straight(38, [], 1 / 50);
+  b.rough(0).surface('hardpack').turn(72, 14, 0.6);
+  b.width(0.7).straight(15);
+  b.width(0.72).straight(26, [], 1 / 32);
+  b.turn(-64, 13, 0.5);
   // Two drops back to back.
   b.width(0.95).straight(56, [
     [7, drop(1.0, 9)],
@@ -76,11 +119,11 @@ function pinewood(): Track {
   ]);
   b.checkpoint();
   // Off-camber rooty traverse.
-  b.width(0.6).surface('roots').rough(0.055).camber(-0.12);
-  b.turn(52, 14, 0).straight(48, [], 1 / 19);
+  b.width(0.7).surface('roots').rough(0.045).camber(-0.09);
+  b.turn(52, 20, 0).straight(48, [], 1 / 34);
   b.camber(0).rough(0).surface('loose');
-  // Tight switchbacks.
-  b.turn(-128, 6, 0.7).straight(17).turn(122, 6, 0.7).straight(14).turn(-92, 6.5, 0.7);
+  // Sweeping switchbacks.
+  b.turn(-128, 10, 0.8).straight(17).turn(122, 10, 0.8).straight(14).turn(-92, 11, 0.8);
   b.surface('hardpack').width(1.5);
   b.straight(66, [
     [8, table(1.1, 24, 4.5, 24)],
@@ -88,18 +131,18 @@ function pinewood(): Track {
   ]);
   b.checkpoint();
   // Rock roll into a second, bigger garden.
-  b.width(0.75).turn(64, 9, 0.6);
+  b.width(0.8).turn(64, 14, 0.6);
   b.straight(26, [[5, roll(1.6, 7, 36)]]);
-  b.surface('rock').rough(0.11).straight(44, [], 1 / 26);
-  b.rough(0).surface('hardpack').turn(48, 10, 0.5);
-  b.width(0.65).straight(38, [[6, steps(4, 0.32, 4)]]);
-  b.turn(-110, 7, 0.8);
-  b.surface('roots').rough(0.05).straight(42, [], 1 / 16);
+  b.surface('rock').rough(0.09).straight(44, [], 1 / 44);
+  b.rough(0).surface('hardpack').turn(48, 16, 0.5);
+  b.width(0.75).straight(38, [[6, steps(4, 0.32, 4)]]);
+  b.turn(-110, 11, 0.8);
+  b.surface('roots').rough(0.04).straight(42, [], 1 / 30);
   b.checkpoint();
   // Last pitch: drop, hip, sprint.
-  b.rough(0).surface('hardpack').width(1.0).turn(84, 9, 0.8);
+  b.rough(0).surface('hardpack').width(1.0).turn(84, 14, 0.8);
   b.straight(40, [[9, drop(1.5, 11)]]);
-  b.turn(-45, 13, 0.7);
+  b.turn(-45, 20, 0.7);
   b.forest(0.45).width(1.6);
   b.straight(78, [
     [10, table(1.5, 26, 6, 26)],
@@ -117,22 +160,22 @@ function blackRidge(): Track {
     chatter: 0.026,
   });
   // Open ridge, loose over hard, straight into slabs.
-  b.forest(0.02).width(1.2).surface('loose');
-  b.straight(40, [[20, drop(1.0, 9, true)]], 1 / 40);
-  b.width(0.8).turn(58, 10, 0.2);
-  b.surface('rock').rough(0.12).straight(54, [], 1 / 24);
-  b.rough(0).surface('loose').turn(-118, 7, 0.4);
+  b.forest(0.35).width(1.2).surface('loose');
+  b.straight(40, [[20, drop(1.0, 9, true)]], 1 / 60);
+  b.width(0.85).turn(58, 16, 0.3);
+  b.surface('rock').rough(0.11).straight(54, [], 1 / 40);
+  b.rough(0).surface('loose').turn(-118, 11, 0.6);
   b.checkpoint();
   // Staircase, then a roll you cannot see down.
-  b.width(0.75).straight(60, [
+  b.width(0.8).straight(60, [
     [5, steps(5, 0.42, 4)],
     [32, roll(2.3, 8, 41)],
   ]);
-  b.turn(82, 8, 0.3);
-  b.surface('rock').rough(0.14).width(0.9).straight(40, [], 1 / 22);
+  b.turn(82, 13, 0.5);
+  b.surface('rock').rough(0.12).width(0.9).straight(40, [], 1 / 38);
   b.rough(0).surface('loose');
   // Three drops, each bigger than the last.
-  b.width(1.0).turn(-60, 10, 0.5);
+  b.width(1.0).turn(-60, 15, 0.6);
   b.straight(92, [
     [6, drop(1.1, 8, true)],
     [34, drop(1.5, 10, true)],
@@ -140,28 +183,28 @@ function blackRidge(): Track {
   ]);
   b.checkpoint();
   // Into the dark: off-camber roots between trunks.
-  b.forest(1).width(0.8).surface('loose').straight(14);
-  b.width(0.75).turn(66, 14, 0.45);
-  b.width(0.7).straight(10).surface('roots').rough(0.045).camber(0.08).straight(50, [], 1 / 26);
-  b.camber(0).rough(0).surface('loose').turn(-134, 6, 0.6);
-  b.straight(18).turn(126, 6, 0.6).straight(15).turn(-116, 6, 0.6);
+  b.forest(1).width(0.85).surface('loose').straight(14);
+  b.width(0.8).turn(66, 20, 0.45);
+  b.width(0.75).straight(10).surface('roots').rough(0.04).camber(0.06).straight(50, [], 1 / 44);
+  b.camber(0).rough(0).surface('loose').turn(-134, 10, 0.8);
+  b.straight(18).turn(126, 10, 0.8).straight(15).turn(-116, 10, 0.8);
   b.width(0.8).straight(12).bridge(17, 2.4, 0.65);
   b.checkpoint();
   // The gap, compression, straight into the steepest garden.
-  b.surface('hardpack').width(1.3).turn(46, 13, 0.7);
+  b.surface('hardpack').width(1.3).turn(46, 20, 0.7);
   b.straight(64, [
     [12, gap(1.4, 24, 4.5, 1.2, 27)],
     [45, dip(0.5, 12)],
   ]);
-  b.width(0.85).surface('rock').rough(0.15).turn(34, 14, 0).straight(52, [], 1 / 22);
-  b.rough(0).surface('loose').turn(-88, 8, 0.6);
+  b.width(0.9).surface('rock').rough(0.12).turn(34, 21, 0).straight(52, [], 1 / 38);
+  b.rough(0).surface('loose').turn(-88, 13, 0.7);
   b.checkpoint();
-  b.width(0.6).surface('roots').rough(0.055).straight(36, [[8, steps(4, 0.36, 4.5)]], 1 / 18);
-  b.rough(0).surface('loose').width(0.9).turn(104, 7.5, 0.7);
+  b.width(0.7).surface('roots').rough(0.045).straight(36, [[8, steps(4, 0.36, 4.5)]], 1 / 32);
+  b.rough(0).surface('loose').width(0.9).turn(104, 12, 0.8);
   b.straight(54, [[8, drop(2.2, 13, true)]]);
-  b.width(1.3).turn(-50, 20, 1);
+  b.width(1.3).turn(-50, 28, 1);
   // Out of the woods and into the arena.
-  b.forest(0.12).surface('hardpack').width(1.6);
+  b.forest(0.45).surface('hardpack').width(1.6);
   b.straight(84, [
     [12, table(1.7, 26, 6.5, 28)],
     [52, drop(1.4, 11)],
@@ -171,12 +214,50 @@ function blackRidge(): Track {
 
 export const LEVELS: LevelDef[] = [
   {
+    id: 'bluebell',
+    name: 'Bluebell Run',
+    difficulty: 'Red / blue flow',
+    grade: 'flow',
+    description: 'A smooth, fast flow trail through summer woods. Big berms, rollers, friendly jumps and two small drops. No rock gardens, no roots.',
+    medals: [68, 78, 94],
+    seed: 3,
+    theme: {
+      skyTop: 0x2a74c9,
+      skyHorizon: 0xd3e8f2,
+      clouds: 0.34,
+      fog: 0xbcd6dc,
+      haze: 0.0036,
+      sunColor: 0xfff4dc,
+      sunIntensity: 6.2,
+      sunDir: [0.3, 0.68, 0.5],
+      ambient: 1.45,
+      exposure: 1.2,
+      dirt: 0xeac49a,
+      litter: 0xd2c29a,
+      turf: 0xc2da8c,
+      rock: 0xc4c4be,
+      dust: 0xa8895f,
+      grassiness: 0.95,
+      stoniness: 0,
+      grassTint: 0xaac47e,
+      hillForest: 0.85,
+      speciesMix: 0.6,
+      foliage: [0xaccc94, 0xe4eca4],
+      rockDensity: 0.04,
+      scrub: [0x7fa04a, 0xb4c862],
+      outcrops: 0,
+      farMountains: 0x52708a,
+      snow: 0.25,
+    },
+    build: bluebell,
+  },
+  {
     id: 'pinewood',
     name: 'Pinewood Flow',
     difficulty: 'Black',
     grade: 'black',
-    description: 'Hand-cut singletrack through old pines. Roots, tight trees, two rock gardens and a run of drops, with a few built jumps to catch your breath on.',
-    medals: [92, 104, 122],
+    description: 'Hand-cut singletrack through old pines. Roots, two rock gardens and a run of drops, with sweeping corners and built jumps to catch your breath on.',
+    medals: [94, 108, 126],
     seed: 1,
     theme: {
       skyTop: 0x2f6db8,
@@ -201,6 +282,8 @@ export const LEVELS: LevelDef[] = [
       speciesMix: 0.62,
       foliage: [0xb4bca0, 0xdcdcaa],
       rockDensity: 0.4,
+      scrub: [0x5f7c40, 0x93a456],
+      outcrops: 0,
       farMountains: 0x4c6070,
       snow: 0.35,
     },
@@ -212,7 +295,7 @@ export const LEVELS: LevelDef[] = [
     difficulty: 'Double black',
     grade: 'double',
     description: 'Off an exposed ridge and straight down. Rock steps, blind rolls, three stacked drops, off-camber roots and a gap you have to commit to.',
-    medals: [94, 106, 124],
+    medals: [96, 110, 130],
     seed: 2,
     theme: {
       skyTop: 0x3a5f96,
@@ -233,10 +316,13 @@ export const LEVELS: LevelDef[] = [
       grassiness: 0.62,
       stoniness: 0.75,
       grassTint: 0xd6c492,
-      hillForest: 0.25,
+      hillForest: 0.6,
       speciesMix: 0.85,
       foliage: [0xa8b488, 0xe6d79a],
-      rockDensity: 1.5,
+      rockDensity: 1.8,
+      // Heather and dry bracken.
+      scrub: [0x8a5a78, 0xc09a4c],
+      outcrops: 1,
       farMountains: 0x625c66,
       snow: 0.6,
     },

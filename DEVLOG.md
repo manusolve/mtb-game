@@ -20,9 +20,23 @@ agents to do the same.
 | Xbox controller diagram on the Controls page | Done |
 | Test run and screenshots of every feature | Done on the new version: 99 screenshots, 116 scripted checks passing |
 | This log | Kept in this file |
+| Bars turn with the controller stick | Done |
+| Tyres no longer swung outwards when leaning; quicker turn-in | Done, measured |
+| Back end control un-inverted | Done |
+| Full-sprint pedalling, shallower pumping crouch, more realistic rider | Done |
+| Bridge off Pinewood, wider corners, new Bluebell flow trail | Done |
+| Denser foliage, fuller Black Ridge | Done |
+| Settings: km/h or mph, air, pumping and steering help; jumps in feet | Done |
+| Controller-first grid UI, button icons, full-page pause, new pad diagram | Done |
+| Views on Y, get back on with B | Done |
 
 ### Open problems
 
+- Handling, the assists and the sense of speed still need a person with a real controller. Headless tests used a
+  simulated pad.
+- At flat-out pace the test rider can still overshoot the last jumps on Pinewood and Black Ridge.
+- Best times do not record whether help settings were on.
+- The denser scenery has not been timed on a real graphics card.
 - In the last sweep of 90 test-rider runs (five bikes, two trails, nine speed limits), 7 ended in a crash. By
   position and impact: three came up short on Black Ridge's gap at the slowest limit, three landed hard past a
   jump at the higher limits, and one was the hardtail landing hard after the blind roll.
@@ -221,3 +235,24 @@ A crouch held past about half a second gives a lower hop (34-55 cm), because the
   plate on the new Anvil, a jump taken too slowly, a key pressed before the first frame). Corrected and rerun.
 - The images showed that brightening the garage had made its text hard to read. Darkened behind the panel and
   retook the garage shots.
+
+### 10:48 Request: controller steering, handling, rider, trails, settings and controller-first UI
+
+Asked: bars not turning on the stick; bike pivoting about the rider and pushing tyres out; sluggish steering;
+inverted back end; full-sprint pedalling; rider sinking too far when pumping and legs looking long; denser
+foliage; no bridge on the easier trail; a better Black Ridge; a red/blue flow trail; faster feel with wider
+corners but the same drops; jumps in feet; settings for units and three kinds of help; button icons, grid
+layout, better pad diagram, full-page pause, views on Y, one get-back-on button. Screenshots at the end.
+
+- **Bars:** at speed the real bar angle is about 3 degrees. The drawn bars and hands now follow the stick.
+- **Tyres:** lean torque rolled the bike about its centre of mass. It now pivots about the tyres, with a gentler
+  lean controller. On turn-in at 7 m/s the rear wheel moved 38 cm outwards before and under 8 cm now, and a
+  20 degree heading change takes 0.06 s instead of 0.37 s.
+- **Speed:** more pedal power, less drag, closer and wider camera, more blur and wind.
+- **Trails:** wider radii on both old trails (features unchanged), bridge removed from Pinewood, Bluebell Run
+  added. Medal times retuned with the test rider.
+- **Get back on** is B only. A no longer does it. Y changes view. D-pad up no longer does anything while riding.
+- **Checks:** 98 tests pass and the build succeeds. Drove the built game in headless Chrome with a simulated
+  Xbox pad and took screenshots; no console errors.
+- **Fixed from the screenshots:** settings styling leaked onto the top tabs, the HUD showed through the pause
+  screen, the speed blur was too strong, and the side view sat behind the course tape.
