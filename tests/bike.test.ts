@@ -67,6 +67,48 @@ describe('controls on flat ground', () => {
     expect(sim.px * sign).toBeGreaterThan(1.5);
   });
 
+  it.each(BIKES.map((b) => b.id))('the %s brakes hard without locking the rear, unless only the rear is pulled', (id) => {
+    const locked = (c: Partial<Controls>): number => {
+      const sim = new BikeSim({ ...ground((z) => -0.2 * z), surfaceAt: () => SURFACES.loose }, specFor(defaultBuild(id)));
+      sim.reset(0, 0, 0, 1, 11);
+      let n = 0;
+      for (let t = 0; t < 1; t += DT) {
+        ride(sim, DT, c);
+        if (sim.rear.locked) n++;
+      }
+      expect(sim.crashed).toBe(false);
+      return n * DT;
+    };
+    // Full keyboard brake, straight and in a turn; then the rear lever on its own.
+    expect(locked({ brakeFront: 0.85, brakeRear: 0.7 })).toBeLessThan(0.05);
+    expect(locked({ brakeFront: 0.85, brakeRear: 0.7, steer: 0.6 })).toBeLessThan(0.05);
+    expect(locked({ brakeRear: 1 })).toBeGreaterThan(0.5);
+  });
+
+  it.each(BIKES.flatMap((b) => [0.3, 0.6, 1].map((steer) => [b.id, steer] as const)))('the %s stays in line braking hard at %f steer', (id, steer) => {
+    const sim = new BikeSim(ground(() => 0), specFor(defaultBuild(id)));
+    sim.reset(0, 0, 0, 1, 11);
+    ride(sim, 0.5, { steer });
+    for (let t = 0; t < 1; t += DT) {
+      ride(sim, DT, { steer, brakeFront: 0.85, brakeRear: 0.7 });
+      if (sim.speed > 2) expect(Math.abs(sim.whipAngle)).toBeLessThan(0.35);
+    }
+    expect(sim.crashed).toBe(false);
+    expect(sim.speed).toBeLessThan(9.5);
+  });
+
+  it.each([5, 9, 13])('at %i m/s it snaps from one full lean to the other without washing out', (v) => {
+    const sim = onFlat(v);
+    ride(sim, 0.8, { steer: 1 });
+    expect(sim.leanAngle).toBeLessThan(-0.5);
+    ride(sim, 0.45, { steer: -1 });
+    // A full-lock turn at walking pace scrubs speed, so there is less lean to be had.
+    expect(sim.leanAngle).toBeGreaterThan(v > 5 ? 0.4 : 0.1);
+    ride(sim, 0.8, { steer: -1 });
+    expect(sim.crashed).toBe(false);
+    expect(Math.abs(sim.whipAngle)).toBeLessThan(0.35);
+  });
+
   it.each([1, -1])('flick %i swings the rear out to that side and recovers', (flick) => {
     const sim = onFlat(9);
     ride(sim, 0.45, { flick });
@@ -114,6 +156,63 @@ describe('air and pumping', () => {
       if (!sim.rear.grounded && !sim.front.grounded) hop += DT;
     }
     expect(hop).toBeGreaterThan(0.12);
+  });
+});
+
+describe('landing', () => {
+  const dropOff = (id: string, height: number, slope = 0): { sim: BikeSim; pitch: number } => {
+    const sim = new BikeSim(ground((z) => (z < 8 ? 0 : -height - slope * (z - 8))), specFor(defaultBuild(id)));
+    sim.reset(0, 0, 0, 1, 8);
+    let pitch = NaN;
+    for (let t = 0; t < 3.5 && !sim.crashed; t += DT) {
+      ride(sim, DT, {});
+      if (sim.events.some((e) => e.type === 'land') && Number.isNaN(pitch)) pitch = Math.asin(sim.forward.y);
+      sim.events.length = 0;
+    }
+    return { sim, pitch };
+  };
+
+  it.each(BIKES.map((b) => b.id))('the %s rides out a 2 m drop to flat but not a 4 m one', (id) => {
+    expect(dropOff(id, 2).sim.crashed).toBe(false);
+    expect(dropOff(id, 4).sim.crashReason).toBe('impact');
+  });
+
+  it('meets the ground at the angle of the ground, not of the fall', () => {
+    expect(Math.abs(dropOff('anvil', 2).pitch)).toBeLessThan(0.2);
+    expect(Math.abs(dropOff('anvil', 2, 0.4).pitch + Math.atan(0.4))).toBeLessThan(0.2);
+  });
+});
+
+describe('bunny hop', () => {
+  /** Peak height of the lowest wheel after crouching for `hold` seconds and letting go. */
+  const hop = (id: string, hold: number, after: (t: number) => number = (t) => (t < 0.34 ? 1 : 0)): number => {
+    const sim = new BikeSim(ground(() => 0), specFor(defaultBuild(id)));
+    sim.reset(0, 0, 0, 1, 7);
+    ride(sim, 0.5, {});
+    ride(sim, hold, { pump: -1 });
+    const p = { x: 0, y: 0, z: 0 };
+    let best = 0;
+    for (let t = 0; t < 1.6; t += DT) {
+      ride(sim, DT, { pump: after(t) });
+      const { rearAxle, wheelRear, rear } = sim.spec;
+      sim.toWorld(0, rearAxle.y + sim.rear.x - rear.sag, rearAxle.z, p);
+      best = Math.max(best, p.y - wheelRear);
+    }
+    expect(sim.crashed).toBe(false);
+    expect(sim.rear.grounded && sim.front.grounded).toBe(true);
+    return best;
+  };
+
+  it.each(BIKES.map((b) => b.id))('the %s clears a log from a full crouch, and only just leaves the ground from a dab', (id) => {
+    const full = hop(id, 0.35);
+    expect(full).toBeGreaterThan(0.3);
+    expect(full).toBeLessThan(0.85);
+    expect(hop(id, 0.6)).toBeGreaterThan(0.2);
+    expect(hop(id, 0.06)).toBeLessThan(full * 0.5);
+  });
+
+  it('an unhurried push is a pump, not a hop', () => {
+    expect(hop('anvil', 0.35, (t) => Math.min(1, -1 + t * 4))).toBeLessThan(hop('anvil', 0.35) * 0.4);
   });
 });
 
@@ -166,7 +265,7 @@ describe('setup', () => {
     const swerve = (id: string): number => {
       const sim = new BikeSim(ground(() => 0), specFor(defaultBuild(id)));
       sim.reset(0, 0, 0, 1, 9);
-      ride(sim, 0.35, { steer: 1 });
+      ride(sim, 0.16, { steer: 1 });
       return Math.abs(sim.leanAngle);
     };
     expect(swerve('sprig')).toBeGreaterThan(swerve('anvil') * 1.08);

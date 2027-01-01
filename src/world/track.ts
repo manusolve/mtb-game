@@ -20,12 +20,12 @@ export interface Surface {
 }
 
 export const SURFACES: Record<SurfaceKind, Surface> = {
-  hardpack: { kind: 'hardpack', mu: 0.92, rr: 0.014 },
-  loose: { kind: 'loose', mu: 0.7, rr: 0.028 },
-  rock: { kind: 'rock', mu: 0.85, rr: 0.022 },
-  roots: { kind: 'roots', mu: 0.6, rr: 0.024 },
-  wood: { kind: 'wood', mu: 0.74, rr: 0.011 },
-  offtrack: { kind: 'offtrack', mu: 0.62, rr: 0.07 },
+  hardpack: { kind: 'hardpack', mu: 1.05, rr: 0.014 },
+  loose: { kind: 'loose', mu: 0.88, rr: 0.028 },
+  rock: { kind: 'rock', mu: 0.98, rr: 0.022 },
+  roots: { kind: 'roots', mu: 0.8, rr: 0.024 },
+  wood: { kind: 'wood', mu: 0.9, rr: 0.011 },
+  offtrack: { kind: 'offtrack', mu: 0.72, rr: 0.07 },
 };
 const SURFACE_ORDER: SurfaceKind[] = ['hardpack', 'loose', 'rock', 'roots', 'wood', 'offtrack'];
 

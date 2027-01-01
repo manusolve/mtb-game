@@ -21,7 +21,7 @@ export interface BikePose {
 }
 
 
-function text(draw: string, size: number, colour: string, bg: string | null, w = 512, h = 128): THREE.Texture {
+function text(draw: string, size: number, colour: string, bg: string | null, w = 512, h = 128, weight = 'italic 800'): THREE.Texture {
   return clothTexture(
     (ctx) => {
       if (bg) {
@@ -29,7 +29,7 @@ function text(draw: string, size: number, colour: string, bg: string | null, w =
         ctx.fillRect(0, 0, w, h);
       }
       ctx.fillStyle = colour;
-      ctx.font = `italic 800 ${size}px "Helvetica Neue", Helvetica, Arial, sans-serif`;
+      ctx.font = `${weight} ${size}px "Helvetica Neue", Helvetica, Arial, sans-serif`;
       ctx.textAlign = 'center';
       ctx.textBaseline = 'middle';
       ctx.fillText(draw, w / 2, h * 0.53);
@@ -42,7 +42,7 @@ function text(draw: string, size: number, colour: string, bg: string | null, w =
 /** Tyre casing with real moulded knobs, in the wheel's own frame (axle along X). */
 function tyreGeometry(R: number, tread: string): Geo {
   const minor = tread === 'fast' ? 0.029 : 0.031;
-  const knob = tread === 'soft' ? 0.0085 : tread === 'fast' ? 0.0028 : 0.0055;
+  const knob = tread === 'soft' ? 0.0085 : tread === 'fast' ? 0.0028 : 0.0072;
   const major = R - minor - knob;
   const casing = new THREE.TorusGeometry(major, minor, 12, 56);
   casing.rotateY(Math.PI / 2);
@@ -55,7 +55,7 @@ function tyreGeometry(R: number, tread: string): Geo {
       ? [[-0.95, 0.009, 0.014, 0.5], [-0.32, 0.01, 0.011, 0], [0.32, 0.01, 0.011, 0.5], [0.95, 0.009, 0.014, 0]]
       : tread === 'fast'
         ? [[-1.0, 0.008, 0.016, 0.5], [-0.5, 0.007, 0.01, 0], [-0.15, 0.007, 0.012, 0.5], [0.15, 0.007, 0.012, 0], [0.5, 0.007, 0.01, 0.5], [1.0, 0.008, 0.016, 0]]
-        : [[-1.02, 0.01, 0.019, 0.5], [-0.52, 0.008, 0.012, 0], [-0.17, 0.009, 0.016, 0.5], [0.17, 0.009, 0.016, 0.5], [0.52, 0.008, 0.012, 0], [1.02, 0.01, 0.019, 0.5]];
+        : [[-1.02, 0.011, 0.022, 0.5], [-0.52, 0.009, 0.014, 0], [-0.17, 0.0095, 0.019, 0.5], [0.17, 0.0095, 0.019, 0.5], [0.52, 0.009, 0.014, 0], [1.02, 0.011, 0.022, 0.5]];
   for (let i = 0; i < rows; i++) {
     for (const [a, w, l, st] of cols) {
       const g = new THREE.BoxGeometry(w, knob * 2, l * (0.92 + rnd() * 0.1));
@@ -71,7 +71,7 @@ function tyreGeometry(R: number, tread: string): Geo {
 
 function rimGeometry(R: number): Geo {
   const r = R - 0.062;
-  const pts = ([[-0.014, r + 0.012], [-0.015, r + 0.002], [-0.011, r - 0.006], [-0.004, r - 0.012], [0.004, r - 0.012], [0.011, r - 0.006], [0.015, r + 0.002], [0.014, r + 0.012], [0.011, r + 0.006], [-0.011, r + 0.006], [-0.014, r + 0.012]] as [number, number][]).map(([x, y]) => new THREE.Vector2(y, x));
+  const pts = ([[-0.014, r + 0.012], [-0.015, r + 0.002], [-0.012, r - 0.01], [-0.005, r - 0.019], [0.005, r - 0.019], [0.012, r - 0.01], [0.015, r + 0.002], [0.014, r + 0.012], [0.011, r + 0.006], [-0.011, r + 0.006], [-0.014, r + 0.012]] as [number, number][]).map(([x, y]) => new THREE.Vector2(y, x));
   const g = new THREE.LatheGeometry(pts, 72);
   g.rotateZ(Math.PI / 2);
   return g;
@@ -79,7 +79,7 @@ function rimGeometry(R: number): Geo {
 
 function spokeGeometry(R: number): Geo {
   const parts: Geo[] = [];
-  const r1 = R - 0.074;
+  const r1 = R - 0.08;
   for (let i = 0; i < 32; i++) {
     const side = i % 2 ? 1 : -1;
     const cross = i % 4 < 2 ? 1 : -1;
@@ -138,9 +138,43 @@ class Kit {
   }
 }
 
+/** Section exponent for box tubes: flat sides with soft corners. */
+const BOX = 0.42;
+
+/** Side-view [y, z] of the frame's key points: seat mast top, top tube joint, foot of the down tube. */
+const FRAMES: Record<string, { mast: [number, number]; join: [number, number]; foot: [number, number] }> = {
+  anvil: { mast: [0.415, -0.083], join: [0.33, -0.058], foot: [0.012, 0.104] },
+  magpie: { mast: [0.43, -0.088], join: [0.352, -0.062], foot: [0.03, 0.115] },
+  drover: { mast: [0.455, -0.105], join: [0.378, -0.08], foot: [0.022, 0.085] },
+  sprig: { mast: [0.462, -0.112], join: [0.39, -0.09], foot: [0.018, 0.07] },
+  gatepost: { mast: [0.44, -0.155], join: [0.375, -0.132], foot: [0.012, 0.012] },
+};
+
+/** Maker's lettering on the tyre sidewalls, twice round on each side. */
+function sidewallText(R: number, tread: string): Geo {
+  const minor = tread === 'fast' ? 0.029 : 0.031;
+  const major = R - minor - (tread === 'soft' ? 0.0085 : tread === 'fast' ? 0.0028 : 0.0072);
+  const half = 0.0105;
+  const parts: Geo[] = [];
+  for (const side of [-1, 1]) {
+    for (const mid of [0, Math.PI]) {
+      const g = new THREE.PlaneGeometry(1, 1, 24, 4);
+      const p = g.getAttribute('position');
+      for (let i = 0; i < p.count; i++) {
+        const a = mid - side * p.getX(i) * 0.56;
+        const d = 0.004 + p.getY(i) * 2 * half;
+        p.setXYZ(i, side * (Math.sqrt(minor * minor - d * d) + 0.0007), Math.cos(a) * (major + d), Math.sin(a) * (major + d));
+      }
+      g.computeVertexNormals();
+      parts.push(g);
+    }
+  }
+  return merge(parts);
+}
+
 const SURFACE: Partial<Record<PartId, [number, number]>> = {
   // roughness, metalness
-  stanchion: [0.16, 0.75], spring: [0.4, 0.35], shock: [0.4, 0.5], link: [0.4, 0.5], crown: [0.42, 0.45], lowers: [0.4, 0.15],
+  stanchion: [0.16, 0.75], spring: [0.4, 0.35], shock: [0.4, 0.5], link: [0.4, 0.5], crown: [0.42, 0.45], lowers: [0.3, 0.5],
   bars: [0.42, 0.3], stem: [0.38, 0.55], grips: [0.92, 0], levers: [0.35, 0.6], hoses: [0.6, 0], saddle: [0.72, 0], seatpost: [0.3, 0.5],
   rimF: [0.42, 0.3], rimR: [0.42, 0.3], hubs: [0.32, 0.7], spokes: [0.3, 0.8], tyres: [0.93, 0], rotors: [0.3, 0.9], calipers: [0.36, 0.55],
   cranks: [0.38, 0.45], ring: [0.36, 0.7], chain: [0.35, 0.85], cassette: [0.32, 0.85], mech: [0.42, 0.4], pedals: [0.45, 0.45],
@@ -170,6 +204,7 @@ export class BikeModel {
   private linkage: Linkage | null = null;
   private chain: THREE.Mesh[] = [];
   private chainTex: THREE.Texture;
+  private sidewall = new THREE.MeshStandardMaterial({ map: text('FALL LINE', 100, '#e8c21c', null, 1024, 128), transparent: true, roughness: 0.8, polygonOffset: true, polygonOffsetFactor: -2 });
   private springLen = 0.1;
   private mountP = V(0, 0, 0);
   private a = V(0, 0, 0);
@@ -257,6 +292,9 @@ export class BikeModel {
         for (let i = 0; i < n; i++) k.add('cassette', plate(toothed(11 + i * 3, 0.02 + i * (this.def.style === 'dh' ? 0.0045 : 0.0066), 0.004), 0.0018, -0.062 + i * 0.0036, [], 0));
       }
       k.flush(g, this.mats);
+      const logo = new THREE.Mesh(sidewallText(R, build.tyre), this.sidewall);
+      logo.userData.part = 'tyres';
+      g.add(logo);
       return g;
     };
     this.frontWheel = make(spec.wheelFront, true);
@@ -386,9 +424,9 @@ export class BikeModel {
         for (let i = 0; i < p.count; i++) {
           const u = p.getX(i) * 2;
           const v = p.getY(i) + 0.5;
-          const a = 0.42 - v * 1.2;
+          const a = 0.6 - v * 1.32;
           const w = 0.05 * (1 - 0.35 * Math.abs(v - 0.45) * 2 * (v < 0.45 ? 1 : 0.8));
-          const q = arch + 0.012 - 0.016 * u * u + flip;
+          const q = R + 0.02 - 0.016 * u * u + flip;
           p.setXYZ(i, u * w, Math.cos(a) * q, Math.sin(a) * q);
         }
         g.computeVertexNormals();
@@ -422,7 +460,9 @@ export class BikeModel {
     const k = new Kit();
     const hard = def.style === 'hardtail';
     const dh = def.style === 'dh';
-    const seatTop = hard ? V(0, 0.44, -0.155) : dh ? V(0, 0.395, -0.125) : V(0, 0.415, -0.135);
+    const shape = FRAMES[def.id];
+    const seatTop = V(0, ...shape.mast);
+    const join = V(0, ...shape.join);
 
     k.add('frame', sweep([hb, ht], [[0, 0.03, 0.03], [0.5, 0.0265, 0.0265], [1, 0.0275, 0.0275]], 20, 8));
     k.add('crown', rod(steerAt(0.012), steerAt(0.019), 0.0285, 0.0285, 20), rod(steerAt(0.12), steerAt(0.127), 0.0275, 0.0255, 20));
@@ -435,38 +475,51 @@ export class BikeModel {
     if (hard) {
       // Slender steel tubes with visible gussets.
       k.add('frame', sweep([V(0, 0.012, 0.012), dtTop], [[0, 0.019, 0.021], [1, 0.019, 0.021]], 18, 12));
-      k.add('frame', sweep([V(0, 0.375, -0.132), ttTop], [[0, 0.0155, 0.0155], [1, 0.017, 0.017]], 18, 12));
+      k.add('frame', sweep([join, ttTop], [[0, 0.0155, 0.0155], [1, 0.017, 0.017]], 18, 12));
       k.add('frame', sweep([V(0, 0.015, -0.005), seatTop], [[0, 0.0165, 0.0165], [1, 0.0165, 0.0165]], 18, 10));
       const g = dtTop.clone().lerp(ttTop, 0.5);
       k.add('frame', plate([[dtTop.z - 0.01, dtTop.y], [ttTop.z - 0.005, ttTop.y], [g.z - 0.075, g.y - 0.004], [dtTop.z - 0.1, dtTop.y - 0.075]], 0.005));
     } else {
       const L = LINKAGES[def.id];
       const mount = V(0, L.mount[0], L.mount[1]);
-      // Down tube kicks forward off the BB to clear the shock.
-      const kick = def.id === 'sprig' ? V(0, 0.1, 0.13) : V(0, Math.max(0.03, mount.y - 0.06), mount.z + 0.055);
-      const far = dtTop.clone().lerp(kick, 0.45).add(V(0, -0.012, 0.012));
-      k.add('frame', sweep([V(0, -0.004, 0.004), kick, far, dtTop], [[0, 0.036, 0.034], [0.25, 0.034, 0.033], [0.65, 0.029, 0.034], [1, 0.027, 0.036]], 20, 34));
-      // Top tube runs into the seat mast.
-      const low = dh ? 0.02 : 0.03;
-      const mid = seatTop.clone().lerp(ttTop, 0.45).add(V(0, low, 0));
-      k.add('frame', sweep([seatTop.clone().add(V(0, -0.035, 0.012)), mid, ttTop], [[0, 0.02, 0.022], [0.5, 0.019, 0.021], [1, 0.025, 0.031]], 18, 26));
-      // Seat tube: split into a mast up top and a yoke round the shock below.
-      const sp = L.rockerPivot;
-      const back = V(0, sp[0] + 0.035, Math.min(sp[1], -0.02) - 0.03);
-      k.add('frame', sweep([seatTop, back.clone().lerp(seatTop, 0.45), back], [[0, 0.0205, 0.0205], [1, 0.022, 0.024]], 18, 14));
-      for (const s of [-1, 1]) k.add('frame', sweep([back, V(0.03 * s, sp[0] - 0.02, sp[1] - 0.012), V(0.034 * s, (sp[0] + L.pivot[0]) / 2, Math.min(-0.035, L.pivot[1])), V(0.03 * s, L.pivot[0], L.pivot[1]), V(0.024 * s, 0.004, -0.008)], [[0, 0.015, 0.02], [0.4, 0.0095, 0.02], [0.8, 0.01, 0.024], [1, 0.014, 0.026]], 12, 28));
-      // Shock mount gusset.
-// On the Sprig it hangs from the top tube; the others stand on the down tube.
-      const root = def.id === 'sprig' ? seatTop.clone().lerp(ttTop, 0.62).add(V(0, 0.012, 0)) : V(0, kick.y + 0.01, kick.z - 0.004);
-      const up = root.y > mount.y ? 1 : -1;
-      const web: [number, number][] = [[mount.z - 0.018, mount.y - 0.016 * up], [mount.z + 0.02, mount.y - 0.012 * up], [root.z + 0.035, root.y], [root.z - 0.035, root.y]];
-      for (const s of [-1, 1]) k.add('frame', plate(up > 0 ? web : [...web].reverse(), 0.01, 0.022 * s));
-      k.add('hubs', barrel(0.0075, 0.07, 0, mount.y, mount.z), barrel(0.015, 0.082, 0, L.pivot[0], L.pivot[1]), barrel(0.013, 0.084, 0, sp[0], sp[1]));
+      const foot = V(0, ...shape.foot);
+      // Straight box-section tubes: down tube to a machined block at the bottom bracket, top tube
+      // to a low joint on the seat tube, with the seat mast standing proud above it.
+      k.add('frame', sweep([foot, dtTop], [[0, 0.03, 0.026], [0.5, 0.028, 0.028], [1, 0.026, 0.035]], 28, 14, BOX));
+      const run = dtTop.clone().sub(foot).normalize();
+      const under = foot.clone().add(V(0, -run.z, run.y).multiplyScalar(0.024));
+      const over = foot.clone().addScaledVector(run, 0.075).add(V(0, run.z, -run.y).multiplyScalar(0.022));
+      k.add('frame', plate([[-0.03, -0.004], [-0.018, -0.027], [under.z, under.y], [foot.z + run.z * 0.03, foot.y + run.y * 0.03], [over.z, over.y], [0.012, 0.034], [-0.022, 0.022]], 0.056, 0, [], 0.004));
+      k.add('frame', sweep([join, ttTop], [[0, 0.02, 0.0235], [0.5, 0.0205, 0.0245], [1, 0.025, 0.029]], 28, 14, BOX));
+      const [ry, rz] = L.rockerPivot;
+      k.add('frame', sweep([seatTop, join, V(0, ry, rz - 0.012), V(0, ry * 0.5, Math.min(rz, 0) - 0.006), V(0, 0.01, -0.004)], [[0, 0.0185, 0.0185], [0.35, 0.02, 0.021], [0.7, 0.02, 0.019], [1, 0.03, 0.022]], 20, 34, 0.85));
+      // Head gusset closing the corner between the two tubes.
+      const along = (from: THREE.Vector3, to: THREE.Vector3, m: number): THREE.Vector3 => from.clone().add(to.clone().sub(from).setLength(m));
+      const g1 = along(ttTop, join, 0.085);
+      const g2 = along(dtTop, foot, 0.095);
+      k.add('frame', plate([[dtTop.z - 0.01, dtTop.y], [ttTop.z - 0.01, ttTop.y], [g1.z, g1.y], [g2.z, g2.y]], 0.034, 0, [], 0.004));
+      // Weld beads.
+      const bead = (at: THREE.Vector3, dir: THREE.Vector3, r: number): Geo => {
+        const g = new THREE.TorusGeometry(r, 0.0022, 6, 28);
+        g.applyQuaternion(new THREE.Quaternion().setFromUnitVectors(V(0, 0, 1), dir.clone().normalize()));
+        g.translate(at.x, at.y, at.z);
+        return g;
+      };
+      k.add('frame', bead(along(join, ttTop, 0.02), ttTop.clone().sub(join), 0.0195));
+      // Pivot bosses and shock mount ears: from the top tube on the Sprig, off the down tube on the rest.
+      for (const [y, z, w] of [[ry, rz, 0.074], [L.pivot[0], L.pivot[1], 0.058]]) k.add('frame', barrel(0.021, w, 0, y, z, 24));
+      const hung = def.id === 'sprig';
+      const root = hung ? join.clone().lerp(ttTop, (mount.z - join.z) / (ttTop.z - join.z)) : foot.clone().lerp(dtTop, 0.06);
+      const web: [number, number][] = hung
+        ? [[root.z - 0.05, root.y - 0.004], [mount.z - 0.015, mount.y - 0.01], [mount.z + 0.015, mount.y - 0.01], [root.z + 0.05, root.y + 0.02]]
+        : [[0.0, 0.012], [root.z + 0.012, root.y], [root.z + 0.04, root.y + 0.05], [mount.z + 0.014, mount.y + 0.013], [mount.z - 0.014, mount.y + 0.013]];
+      for (const s of [-1, 1]) k.add('frame', plate(web, 0.008, 0.0225 * s));
+      k.add('hubs', barrel(0.0075, 0.064, 0, mount.y, mount.z), barrel(0.012, 0.09, 0, L.pivot[0], L.pivot[1]), barrel(0.013, 0.084, 0, ry, rz));
     }
 
     // Seatpost and saddle: low on the big bikes, up on a dropper on the others.
-    const sd = V(0, seatTop.y - 0.1, 0).setZ(-0.1 + (hard ? 0.02 : 0.01)).sub(seatTop).negate().normalize();
-    const saddleC = seatTop.clone().addScaledVector(sd, dh ? 0.065 : 0.085);
+    const sd = seatTop.clone().sub(join).normalize();
+    const saddleC = seatTop.clone().addScaledVector(sd, dh ? 0.09 : 0.1);
     k.add('seatpost', rod(seatTop.clone().addScaledVector(sd, -0.01), saddleC, 0.0152, 0.0152, 16));
     k.add('levers', rod(seatTop.clone().addScaledVector(sd, -0.004), seatTop.clone().addScaledVector(sd, 0.014), 0.0205, 0.0205, 18));
     k.add('seatpost', box(0.05, 0.016, 0.034, 0, saddleC.y + 0.006, saddleC.z));
@@ -475,50 +528,53 @@ export class BikeModel {
     k.add('saddle', sweep([V(0, saddleC.y + 0.052, saddleC.z - 0.135), V(0, saddleC.y + 0.04, saddleC.z - 0.05), V(0, saddleC.y + 0.038, saddleC.z + 0.05), V(0, saddleC.y + 0.034, saddleC.z + 0.135)], [[0, 0.05, 0.008], [0.12, 0.07, 0.015], [0.4, 0.05, 0.016], [0.7, 0.022, 0.015], [0.95, 0.018, 0.012], [1, 0.01, 0.006]], 18, 28));
 
     if (build.accessories.includes('bottle')) {
-      const a = dtTop.clone().lerp(V(0, 0.09, 0.16), 0.62).add(V(0, 0.062, -0.034));
-      const b = dtTop.clone().lerp(V(0, 0.09, 0.16), 0.22).add(V(0, 0.062, -0.034));
+      const foot = V(0, ...shape.foot);
+      const run = dtTop.clone().sub(foot).normalize();
+      const off = V(0, run.z, -run.y).multiplyScalar(0.068);
+      const a = foot.clone().lerp(dtTop, 0.36).add(off);
+      const b = foot.clone().lerp(dtTop, 0.72).add(off);
       const u = b.clone().sub(a).normalize();
       k.add('bottle', sweep([a, b], [[0, 0.03, 0.03], [0.08, 0.034, 0.034], [0.7, 0.034, 0.034], [0.8, 0.029, 0.029], [1, 0.03, 0.03]], 20, 16), rod(b, b.clone().addScaledVector(u, 0.028), 0.02, 0.011, 14));
       k.add('hoses', ...[0.18, 0.5].map((t) => { const c = a.clone().lerp(b, t); return rod(c, c.clone().addScaledVector(u, 0.007), 0.0365, 0.0365, 20); }));
     }
     if (build.accessories.includes('toolstrap')) {
-      const c = seatTop.clone().lerp(ttTop, 0.32).add(V(0, dh ? 0.05 : 0.055, 0));
+      const c = join.clone().lerp(ttTop, 0.36).add(V(0, 0.047, 0));
       k.add('strap', sweep([c.clone().add(V(0, 0.004, -0.055)), c.clone().add(V(0, 0.012, 0)), c.clone().add(V(0, 0.018, 0.055))], [[0, 0.022, 0.018], [0.2, 0.032, 0.026], [0.8, 0.03, 0.025], [1, 0.02, 0.016]], 14, 14));
       for (const z of [-0.02, 0.024]) k.add('hoses', box(0.069, 0.075, 0.018, 0, c.y - 0.008 + z * 0.12, c.z + z, -0.12));
     }
 
     k.flush(this.group, this.mats);
-    this.addDecals(dtTop, hard);
+    this.addDecals(V(0, ...shape.foot), dtTop, hard);
     this.buildRear(hard);
   }
 
-  private addDecals(dtTop: THREE.Vector3, hard: boolean): void {
-    const map = text(this.def.name.toUpperCase(), 104, '#ffffff', null);
+  /** The name, running up the middle of the down tube on both sides. */
+  private addDecals(foot: THREE.Vector3, dtTop: THREE.Vector3, hard: boolean): void {
+    const map = text(this.def.name.toUpperCase(), 112, '#ffffff', null, 640, 128, '900');
     const mat = this.mats.decal;
+    mat.map?.dispose();
     mat.map = map;
     mat.transparent = true;
     mat.polygonOffset = true;
     mat.polygonOffsetFactor = -2;
     mat.needsUpdate = true;
-    const low = hard ? V(0, 0.07, 0.085) : V(0, 0.15, 0.21);
-    const c = low.clone().lerp(dtTop, hard ? 0.5 : 0.48);
-    if (!hard) c.add(V(0, -0.006, 0.006));
-    const dir = dtTop.clone().sub(low).normalize();
-    const w = hard ? 0.021 : 0.0325;
+    const dir = dtTop.clone().sub(foot).normalize();
+    const c = foot.clone().lerp(dtTop, hard ? 0.5 : 0.47);
+    const tube = hard ? 0.0205 : 0.0285;
+    const h = hard ? 0.032 : 0.048;
     for (const s of [-1, 1]) {
-      const g = new THREE.PlaneGeometry(hard ? 0.15 : 0.23, hard ? 0.034 : 0.054, 1, 6);
+      const g = new THREE.PlaneGeometry(h * 5, h, 1, 8);
       const p = g.getAttribute('position');
-      const h = hard ? 0.022 : 0.036;
-      for (let i = 0; i < p.count; i++) p.setZ(i, w * (Math.sqrt(Math.max(0, 1 - (p.getY(i) / h) ** 2)) - 1));
+      // Wrap to the round tubes of the hardtail; box section is flat across the lettering.
+      if (hard) for (let i = 0; i < p.count; i++) p.setZ(i, Math.sqrt(Math.max(0, tube * tube - p.getY(i) ** 2)) - tube);
       g.computeVertexNormals();
       const m = new THREE.Mesh(g, mat);
       m.userData.part = 'decal';
-      // Local X runs up the tube on the left side and down it on the right, so both read forwards.
+      // Local X runs down the tube on the left side and up it on the right, so both read forwards.
       const x = dir.clone().multiplyScalar(s > 0 ? -1 : 1);
       const z = V(s, 0, 0);
-      const y = new THREE.Vector3().crossVectors(z, x);
-      m.quaternion.setFromRotationMatrix(new THREE.Matrix4().makeBasis(x, y, z));
-      m.position.copy(c).setX(s * (w + 0.0012));
+      m.quaternion.setFromRotationMatrix(new THREE.Matrix4().makeBasis(x, new THREE.Vector3().crossVectors(z, x), z));
+      m.position.copy(c).setX(s * (tube + 0.0008));
       m.receiveShadow = true;
       this.group.add(m);
     }
@@ -532,7 +588,7 @@ export class BikeModel {
     const chainstay = (from: THREE.Vector3, r: number): Geo[] =>
       [-1, 1].map((s) => {
         const a = V(0.03 * s, from.y, from.z);
-        return sweep([a, V(0.05 * s, a.y * 0.8 + ax.y * 0.2, a.z - 0.06), V(0.07 * s, a.y * 0.4 + ax.y * 0.6 - 0.004, ax.z * 0.62), V(axX * s, ax.y, ax.z)], [[0, r * 0.9, r * 1.5], [0.35, r * 0.72, r * 1.25], [0.8, r * 0.8, r], [1, r * 0.7, r * 1.25]], 12, 22);
+        return sweep([a, V(0.05 * s, a.y * 0.8 + ax.y * 0.2, a.z - 0.06), V(0.07 * s, a.y * 0.4 + ax.y * 0.6 - 0.004, ax.z * 0.62), V(axX * s, ax.y, ax.z)], [[0, r * 0.9, r * 1.6], [0.35, r * 0.72, r * 1.4], [0.8, r * 0.8, r * 1.15], [1, r * 0.7, r * 1.25]], 20, 22, hard ? 1 : BOX);
       });
     const dropouts = [-1, 1].map((s) => plate([[ax.z - 0.024, ax.y - 0.012], [ax.z - 0.01, ax.y + 0.026], [ax.z + 0.03, ax.y + 0.022], [ax.z + 0.04, ax.y - 0.012], [ax.z + 0.006, ax.y - 0.026]], 0.009, axX * s));
 
@@ -588,7 +644,8 @@ export class BikeModel {
     // Swingarm.
     this.arm = new THREE.Group();
     const armK = new Kit();
-    armK.add('swingarm', ...chainstay(piv, 0.0135), ...dropouts, barrel(0.0205, 0.062, 0, piv.y, piv.z));
+    const dh = def.style === 'dh';
+    armK.add('swingarm', ...chainstay(piv, dh ? 0.0165 : 0.0135), ...dropouts, barrel(0.0205, 0.062, 0, piv.y, piv.z));
     armK.add('swingarm', sweep([V(-0.045, piv.y - 0.002, piv.z - 0.062), V(0, piv.y + 0.002, piv.z - 0.05), V(0.045, piv.y - 0.002, piv.z - 0.062)], [[0, 0.014, 0.012], [1, 0.014, 0.012]], 10, 8));
     armK.add('calipers', caliper(axX - 0.03, ax.y + 0.07, ax.z + 0.082, -0.9));
     armK.add('hubs', barrel(0.0075, 0.166, 0, ax.y, ax.z), barrel(0.0095, 0.012, axX + 0.008, ax.y, ax.z), barrel(0.0095, 0.012, -axX - 0.008, ax.y, ax.z));
@@ -600,7 +657,7 @@ export class BikeModel {
     this.stay = new THREE.Group();
     const S = V(0, L.stay[0], L.stay[1]);
     const stK = new Kit();
-    for (const s of [-1, 1]) stK.add('swingarm', sweep([V(axX * s, ax.y + 0.014, ax.z), V(0.076 * s, ax.y * 0.65 + S.y * 0.35, ax.z * 0.68 + S.z * 0.32), V(0.056 * s, ax.y * 0.22 + S.y * 0.78, ax.z * 0.22 + S.z * 0.78), V(0.038 * s, S.y, S.z)], [[0, 0.008, 0.0125], [0.5, 0.0078, 0.0115], [1, 0.0085, 0.014]], 12, 22));
+    for (const s of [-1, 1]) stK.add('swingarm', sweep([V(axX * s, ax.y + 0.014, ax.z), V(0.076 * s, ax.y * 0.65 + S.y * 0.35, ax.z * 0.68 + S.z * 0.32), V(0.056 * s, ax.y * 0.22 + S.y * 0.78, ax.z * 0.22 + S.z * 0.78), V(0.038 * s, S.y, S.z)], [[0, 0.009, dh ? 0.02 : 0.015], [0.5, 0.009, dh ? 0.0235 : 0.0155], [1, 0.01, dh ? 0.0235 : 0.018]], 20, 22, BOX));
     stK.add('swingarm', sweep([V(-0.057, ax.y * 0.24 + S.y * 0.76, ax.z * 0.24 + S.z * 0.76), V(0.057, ax.y * 0.24 + S.y * 0.76, ax.z * 0.24 + S.z * 0.76)], [[0, 0.009, 0.013], [1, 0.009, 0.013]], 10, 4));
     stK.add('hubs', barrel(0.0095, 0.094, 0, S.y, S.z), barrel(0.0125, 0.178, 0, ax.y + 0.002, ax.z));
     stK.flush(inPivot(this.stay, ax.y, ax.z), this.mats);
@@ -610,10 +667,10 @@ export class BikeModel {
     const rk = new Kit();
     const O = L.rockerPivot;
     const E = L.eye;
-    const hull = roundedTriangle([[O[1], O[0]], [L.stay[1], L.stay[0]], [E[1], E[0]]], 0.0165);
+    const hull = roundedTriangle([[O[1], O[0]], [L.stay[1], L.stay[0]], [E[1], E[0]]], def.style === 'dh' ? 0.021 : 0.0175);
     const cx = (O[1] + L.stay[1] + E[1]) / 3;
     const cy = (O[0] + L.stay[0] + E[0]) / 3;
-    for (const s of [-1, 1]) rk.add('link', plate(hull, 0.007, 0.0445 * s, [[cx, cy, 0.0095]]));
+    for (const s of [-1, 1]) rk.add('link', plate(hull, 0.008, 0.0445 * s, [[cx, cy, 0.0095]], 0.002));
     rk.add('hubs', barrel(0.0085, 0.092, 0, E[0], E[1]), ...[-1, 1].flatMap((s) => [O, L.stay, E].map((q) => barrel(0.0115, 0.004, 0.051 * s, q[0], q[1]))));
     rk.flush(inPivot(this.rocker, O[0], O[1]), this.mats);
 
@@ -674,7 +731,7 @@ export class BikeModel {
     if (!air) {
       // Coil wound over unit length, squeezed between the two collars.
       this.springLen = full - 0.08;
-      const turns = 6.5;
+      const turns = 6.8;
       const steps = 150;
       class Helix extends THREE.Curve<THREE.Vector3> {
         constructor(private len: number) {
@@ -685,7 +742,7 @@ export class BikeModel {
           return out.set(Math.cos(a) * 0.0245, (t - 0.5) * this.len, Math.sin(a) * 0.0245);
         }
       }
-      const g = new THREE.TubeGeometry(new Helix(this.springLen), steps, 0.0052, 8);
+      const g = new THREE.TubeGeometry(new Helix(this.springLen), steps, 0.0062, 10);
       const m = new THREE.Mesh(g, this.mats.spring);
       m.userData.part = 'spring';
       m.castShadow = true;
@@ -769,7 +826,7 @@ export class BikeModel {
     // Derailleur hangs off the dropout and travels with the wheel.
     this.mech = new THREE.Group();
     const mk = new Kit();
-    mk.add('mech', sweep([V(-0.083, -0.012, 0.004), V(-0.09, -0.034, -0.004), V(-0.078, -0.06, 0.016)], [[0, 0.009, 0.012], [0.5, 0.013, 0.017], [1, 0.012, 0.015]], 12, 12));
+    mk.add('mech', sweep([V(-0.083, -0.012, 0.004), V(-0.09, -0.034, -0.004), V(-0.078, -0.06, 0.016)], [[0, 0.007, 0.008], [0.5, 0.0095, 0.011], [1, 0.009, 0.011]], 12, 12));
     for (const x of [-0.068, -0.058]) mk.add('mech', plate([[0.004, -0.05], [0.026, -0.05], [0.052, -0.118], [0.032, -0.13], [0.024, -0.124]], 0.002, x));
     mk.add('ring', plate(toothed(12, 0.016, 0.004).map(([z, y]) => [z + 0.015, y - 0.062]), 0.0025, -0.063, [], 0), plate(toothed(12, 0.016, 0.004).map(([z, y]) => [z + 0.038, y - 0.114]), 0.0025, -0.063, [], 0));
     mk.flush(this.mech, this.mats);

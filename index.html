@@ -49,28 +49,38 @@
       </main>
 
       <main id="page-controls" class="page hidden">
-        <h1 id="controls-device">Keyboard</h1>
-        <dl id="controls-pad" class="hidden">
-          <dt>Left stick</dt><dd>Steer. Forward and back shift your weight, and pitch the bike in the air</dd>
-          <dt>Right trigger</dt><dd>Pedal</dd>
-          <dt>Left trigger</dt><dd>Brake. X or LB for rear only, RB for front only</dd>
-          <dt>Right stick, sideways</dt><dd>Flick the back end round. Whips in the air, slides on the ground</dd>
-          <dt>Right stick, up and down</dt><dd>Pump. Down to crouch, up to push</dd>
-          <dt>A</dt><dd>Hold to crouch, let go to hop</dd>
-          <dt>Y</dt><dd>Back to the last split</dd>
-          <dt>Back, Start</dt><dd>Restart, pause</dd>
-        </dl>
-        <dl id="controls-keys">
+        <section id="controls-pad">
+          <h1>Xbox controller</h1>
+          <svg id="pad" viewBox="0 0 900 420" role="img" aria-label="Xbox controller with what each button does">
+              <g transform="translate(70 30)">
+                <path class="key" d="M258 112C258 88 270 78 288 78C300 78 306 90 306 112Z" /><path class="key" d="M502 112C502 88 490 78 472 78C460 78 454 90 454 112Z" />
+                <path class="key" d="M244 134C252 116 276 112 326 112L322 128L290 132Z" /><path class="key" d="M516 134C508 116 484 112 434 112L438 128L470 132Z" />
+                <path class="shell" d="M292 130Q380 116 468 130C505 134 522 160 534 200C550 255 562 320 548 350C536 376 506 372 486 346C468 322 452 304 428 304L332 304C308 304 292 322 274 346C254 372 224 376 212 350C198 320 210 255 226 200C238 160 255 134 292 130Z" />
+                <circle cx="380" cy="150" r="13" class="key" />
+                <circle cx="290" cy="182" r="29" class="well" /><circle cx="290" cy="182" r="19" class="key" />
+                <circle cx="420" cy="254" r="29" class="well" /><circle cx="420" cy="254" r="19" class="key" />
+                <circle cx="335" cy="250" r="27" class="well" /><path class="key" d="M328 229h14v14h14v14h-14v14h-14v-14h-14v-14h14z" />
+                <circle cx="355" cy="182" r="7" class="key" /><circle cx="405" cy="182" r="7" class="key" />
+                <circle cx="470" cy="158" r="11.5" class="key" /><text x="470" y="163" text-anchor="middle" class="face" fill="#e6c23a">Y</text><circle cx="494" cy="182" r="11.5" class="key" /><text x="494" y="187" text-anchor="middle" class="face" fill="#e0564a">B</text><circle cx="470" cy="206" r="11.5" class="key" /><text x="470" y="211" text-anchor="middle" class="face" fill="#6cbf5a">A</text><circle cx="446" cy="182" r="11.5" class="key" /><text x="446" y="187" text-anchor="middle" class="face" fill="#4f94dc">X</text>
+              </g>
+              <g class="lead"><polyline points="346,130 260,57 232,57" /><polyline points="332,154 260,111 232,111" /><polyline points="334,212 260,185 232,185" /><polyline points="405,262 260,295 232,295" /><polyline points="554,130 640,45 668,45" /><polyline points="568,154 640,91 668,91" /><polyline points="551,188 640,137 668,137" /><polyline points="575,212 640,183 668,183" /><polyline points="551,236 640,229 668,229" /><polyline points="516,223 516,256 590,256 640,281 668,281" /><polyline points="516,284 640,333 668,333" /><polyline points="425,206 425,44" /><polyline points="475,206 475,44" /></g>
+              <g class="tags"><text x="222" y="62" text-anchor="end"><tspan class="n">LT</tspan><tspan x="222" dy="19">Brake</tspan></text><text x="222" y="116" text-anchor="end"><tspan class="n">LB</tspan><tspan x="222" dy="19">Rear brake only (skid)</tspan></text><text x="222" y="190" text-anchor="end"><tspan class="n">Left stick</tspan><tspan x="222" dy="19">Steer, and shift your weight</tspan><tspan x="222" dy="19">up and down</tspan></text><text x="222" y="300" text-anchor="end"><tspan class="n">D-pad up</tspan><tspan x="222" dy="19">Camera</tspan></text><text x="678" y="50" text-anchor="start"><tspan class="n">RT</tspan><tspan x="678" dy="19">Pedal</tspan></text><text x="678" y="96" text-anchor="start"><tspan class="n">RB</tspan><tspan x="678" dy="19">Front brake only</tspan></text><text x="678" y="142" text-anchor="start"><tspan class="n">Y</tspan><tspan x="678" dy="19">Back to the last split</tspan></text><text x="678" y="188" text-anchor="start"><tspan class="n">B</tspan><tspan x="678" dy="19">Back, in menus</tspan></text><text x="678" y="234" text-anchor="start"><tspan class="n">A</tspan><tspan x="678" dy="19">Hold to crouch, let go to hop</tspan></text><text x="678" y="286" text-anchor="start"><tspan class="n">X</tspan><tspan x="678" dy="19">Rear brake only (skid)</tspan></text><text x="678" y="338" text-anchor="start"><tspan class="n">Right stick</tspan><tspan x="678" dy="19">Sideways: whip or slide</tspan><tspan x="678" dy="19">Down then up: pump or hop</tspan></text><text x="423" y="16" text-anchor="middle"><tspan class="n">View</tspan><tspan x="423" dy="19">Restart</tspan></text><text x="479" y="16" text-anchor="middle"><tspan class="n">Menu</tspan><tspan x="479" dy="19">Pause</tspan></text></g>
+            </svg>
+        </section>
+        <section id="controls-keys">
+          <h1>Keyboard</h1>
+          <dl>
           <dt>A D or arrows</dt><dd>Steer</dd>
           <dt>W</dt><dd>Pedal</dd>
           <dt>S</dt><dd>Brake. Shift or X for rear only</dd>
           <dt>Q E</dt><dd>Flick the back end round. Whips in the air, slides on the ground</dd>
-          <dt>Space</dt><dd>Hold to crouch, let go to pump or hop</dd>
+          <dt>Space</dt><dd>Hold to crouch, let go to bunny hop</dd>
           <dt>I K</dt><dd>Shift weight forward and back</dd>
           <dt>R</dt><dd>Back to the last split</dd>
           <dt>Backspace, Esc</dt><dd>Restart, pause</dd>
           <dt>C, M</dt><dd>Camera, sound</dd>
-        </dl>
+          </dl>
+        </section>
       </main>
 
       <aside id="spec" class="hidden"></aside>

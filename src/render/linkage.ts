@@ -87,8 +87,8 @@ function wrap(a: number): number {
 }
 
 export const LINKAGES: Record<string, LinkageDef> = {
-  // Low, upright shock driven by a rocker over the bottom bracket.
-  anvil: { pivot: [0.058, -0.051], rockerPivot: [0.267, 0.016], stay: [0.341, -0.076], eye: [0.294, 0.087], mount: [0.065, 0.099] },
+  // Upright shock in front of the seat tube, driven by a long rocker straight off the seatstays.
+  anvil: { pivot: [0.05, -0.05], rockerPivot: [0.25, -0.006], stay: [0.3, -0.138], eye: [0.318, 0.064], mount: [0.092, 0.076] },
   // High main pivot with an idler; the axle path runs up and back.
   magpie: { pivot: [0.155, -0.023], rockerPivot: [0.275, -0.006], stay: [0.37, -0.068], eye: [0.323, 0.077], mount: [0.095, 0.108] },
   // Four-bar with the shock lying along the down tube.

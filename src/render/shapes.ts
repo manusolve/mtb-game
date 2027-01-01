@@ -4,8 +4,11 @@ import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 export const V = (x: number, y: number, z: number): THREE.Vector3 => new THREE.Vector3(x, y, z);
 const Y = V(0, 1, 0);
 
-/** Oval tube swept along points. Sections are [position 0..1, half-width across the bike, half-depth]. */
-export function sweep(points: THREE.Vector3[], sections: [number, number, number][], sides = 14, steps = 20): THREE.BufferGeometry {
+/**
+ * Tube swept along points. Sections are [position 0..1, half-width across the bike, half-depth].
+ * `corner` shapes the section: 1 is an oval, smaller is boxier, like hydroformed or welded box tube.
+ */
+export function sweep(points: THREE.Vector3[], sections: [number, number, number][], sides = 14, steps = 20, corner = 1): THREE.BufferGeometry {
   const curve = points.length > 2 ? new THREE.CatmullRomCurve3(points, false, 'centripetal') : new THREE.LineCurve3(points[0], points[1]);
   const pos: number[] = [];
   const uv: number[] = [];
@@ -30,8 +33,10 @@ export function sweep(points: THREE.Vector3[], sections: [number, number, number
     depth.crossVectors(tan, side);
     for (let j = 0; j <= sides; j++) {
       const a = (j / sides) * Math.PI * 2;
-      const c = Math.cos(a) * at(t, 1);
-      const s = Math.sin(a) * at(t, 2);
+      const ca = Math.cos(a);
+      const sa = Math.sin(a);
+      const c = Math.sign(ca) * Math.abs(ca) ** corner * at(t, 1);
+      const s = Math.sign(sa) * Math.abs(sa) ** corner * at(t, 2);
       pos.push(p.x + side.x * c + depth.x * s, p.y + side.y * c + depth.y * s, p.z + side.z * c + depth.z * s);
       uv.push(j / sides, t * len * 4);
       if (r < steps && j < sides) {

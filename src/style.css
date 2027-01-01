@@ -37,7 +37,7 @@ h1 { font-size: 30px; font-weight: 700; letter-spacing: -0.02em; line-height: 1.
 
 /* Menu */
 #menu { position: fixed; inset: 0; z-index: 8; pointer-events: none; background: linear-gradient(90deg, rgba(10, 11, 9, 0.88) 0%, rgba(10, 11, 9, 0.74) 30%, rgba(10, 11, 9, 0) 58%); }
-#menu.garage { background: none; }
+#menu.garage { background: linear-gradient(90deg, rgba(14, 15, 13, 0.9) 0%, rgba(14, 15, 13, 0.82) 30%, rgba(14, 15, 13, 0) 44%), linear-gradient(0deg, rgba(14, 15, 13, 0.6) 0%, rgba(14, 15, 13, 0) 26%); }
 #menu > * { pointer-events: auto; }
 #top { position: absolute; top: 0; left: 0; right: 0; height: 104px; padding: 0 var(--edge); display: flex; align-items: center; gap: 56px; }
 #top nav, #garage-tabs { display: flex; gap: 6px; }
@@ -101,9 +101,20 @@ h1 { font-size: 30px; font-weight: 700; letter-spacing: -0.02em; line-height: 1.
 #spec small { display: block; font-size: 13.5px; font-weight: 400; color: var(--dim); }
 
 /* Controls */
-#page-controls { width: min(860px, calc(100vw - 2 * var(--edge))); overflow-y: auto; }
-#page-controls dl { display: grid; grid-template-columns: 230px 1fr; gap: 0 24px; margin-top: 26px; }
-#page-controls dt, #page-controls dd { padding: 13px 0; border-bottom: 1px solid var(--line); }
+#menu.controls { background: rgba(10, 11, 9, 0.86); }
+#page-controls { width: auto; right: var(--edge); overflow-y: auto; display: grid; grid-template-columns: minmax(0, 1.6fr) minmax(300px, 1fr); gap: 24px 48px; align-items: start; }
+#page-controls h1 { display: inline-block; padding-bottom: 6px; font-size: 24px; }
+#page-controls .on h1 { box-shadow: inset 0 -2px var(--mark); }
+#pad { display: block; width: 100%; margin-top: 18px; }
+#pad .shell { fill: #2a2c29; stroke: #6d6f68; stroke-width: 1.5; }
+#pad .key { fill: #171816; stroke: #8d8f87; stroke-width: 1.5; }
+#pad .well { fill: #1f211e; stroke: #55574f; }
+#pad .face { font-size: 14px; font-weight: 700; }
+#pad .lead polyline { fill: none; stroke: var(--mark); stroke-width: 1.4; opacity: 0.85; }
+#pad .tags text { font-size: 15.5px; fill: var(--dim); }
+#pad .tags .n { font-size: 17px; font-weight: 700; fill: var(--ink); }
+#page-controls dl { display: grid; grid-template-columns: 130px 1fr; gap: 0 18px; margin-top: 14px; }
+#page-controls dt, #page-controls dd { padding: 9px 0; border-bottom: 1px solid var(--line); }
 #page-controls dt { font-weight: 600; }
 #page-controls dd { color: var(--dim); }
 
@@ -143,4 +154,5 @@ h1 { font-size: 30px; font-weight: 700; letter-spacing: -0.02em; line-height: 1.
 }
 @media (max-width: 1080px) {
   #spec { grid-template-columns: repeat(2, auto); gap: 12px 28px; }
+  #page-controls { grid-template-columns: 1fr; }
 }

@@ -66,7 +66,9 @@ export const S_MIN = -0.3;
 export const S_MAX = 0.1;
 const CD_A = 0.5;
 const RHO = 1.2;
-const MAX_LEAN = (43 * Math.PI) / 180;
+const MAX_LEAN = (54 * Math.PI) / 180;
+/** Share of the tyres' grip a rider will lean on, leaving some for bumps and braking. */
+const LEAN_GRIP = 0.86;
 const N_SAMPLES = 9;
 const SAMPLE_STEP = (17.5 * Math.PI) / 180;
 const SAMPLE_COS: number[] = [];
@@ -93,9 +95,9 @@ function smoothstep(a: number, b: number, x: number): number {
   return t * t * (3 - 2 * t);
 }
 
-/** Saturating tyre curve: unit initial slope, peak of 1, falling to ~0.8 when fully sliding. */
+/** Saturating tyre curve: unit initial slope, peak of 1, falling to ~0.9 when fully sliding. */
 function tyreCurve(x: number): number {
-  return Math.sin(1.4 * Math.atan(0.714 * x));
+  return Math.sin(1.3 * Math.atan(0.769 * x));
 }
 
 export class Wheel {
@@ -205,6 +207,19 @@ export class BikeSim {
   events: SimEvent[] = [];
 
   private steerIn = 0;
+  /** Grip of the ground under the tyres, smoothed: what the rider expects to be able to lean on. */
+  private feelMu = 0.9;
+  /** Bank of the ground across the bike (rad, + = higher on the right, supporting a left turn). */
+  private feelBank = 0;
+  /** Bunny hop: seconds since the legs fired, or -1. */
+  private hopT = -1;
+  private hopPower = 0;
+  private sinceCrouch = 1;
+  private crouchTime = 0;
+  /** Seconds until touchdown, and the pitch of the ground there. */
+  private landIn = 9;
+  private landPitch = 0;
+  private spotTimer = 0;
   private sCmd = 0;
   private fuFilt = 0;
   private overload = 0;
@@ -298,6 +313,11 @@ export class BikeSim {
     this.vz = Fz * speed;
     this.wx = this.wy = this.wz = 0;
     this.s = this.sd = this.sCmd = this.shift = this.steer = this.steerIn = 0;
+    this.hopT = -1;
+    this.sinceCrouch = 1;
+    this.feelBank = 0;
+    this.landIn = 9;
+    this.spotTimer = 0;
     this.rear.x = this.spec.rear.sag;
     this.front.x = this.spec.front.sag;
     for (const w of [this.rear, this.front]) {
@@ -398,11 +418,11 @@ export class BikeSim {
     const { lx, ly, lz, ux, uy, uz, fx, fy, fz } = this;
 
     // --- Rider inputs -> actuators -------------------------------------------------------
-    const quick = 9 * this.agility;
+    const quick = 16 * this.agility;
     this.steerIn += clamp(c.steer - this.steerIn, -quick * dt, quick * dt);
     const brakeF = clamp(c.brakeFront, 0, 1);
     const brakeR = clamp(c.brakeRear, 0, 1);
-    const shiftTarget = clamp(c.lean, -1, 1) * 0.16 - 0.09 * brakeF + 0.05 * clamp(c.pedal, 0, 1);
+    const shiftTarget = clamp(c.lean, -1, 1) * 0.16 - 0.15 * brakeF + 0.05 * clamp(c.pedal, 0, 1);
     this.shift += (shiftTarget - this.shift) * (1 - Math.exp(-dt * 9));
 
     // Horizontal heading frame.
@@ -432,10 +452,10 @@ export class BikeSim {
     // Steering: the rider asks for a path curvature, leans the bike towards the matching lean
     // angle, and the bars follow the curvature that keeps the current lean in balance.
     const v2 = Math.max(vf * vf, 0.25);
-    const kMax = Math.min((1 / 2.4) * (1.27 / this.spec.wheelbase), (G * Math.tan(MAX_LEAN)) / v2);
-    const kWant = -this.steerIn * kMax;
+    this.feelGround(dt, sx, sz);
+    const kWant = -this.steerIn * this.maxCurvature(-this.steerIn, v2);
     const leanTarget = clamp(Math.atan((vf * vf * kWant) / G), -MAX_LEAN, MAX_LEAN);
-    const blend = smoothstep(1.5, 5, vf);
+    const blend = smoothstep(1.5, 4.5, vf);
     const kBal = (G * Math.tan(clamp(lean, -1.1, 1.1))) / Math.max(vf * vf, 2.25);
     const kCmd = kWant + (kBal - kWant) * blend;
     let steerTarget = Math.atan(this.spec.wheelbase * kCmd);
@@ -470,7 +490,7 @@ export class BikeSim {
       }
     }
     steerTarget = clamp(steerTarget, -0.72, 0.72);
-    this.steer += (steerTarget - this.steer) * (1 - Math.exp((-dt * this.agility) / 0.045));
+    this.steer += (steerTarget - this.steer) * (1 - Math.exp((-dt * this.agility) / 0.03));
 
     // Drivetrain and brakes.
     const pedal = clamp(c.pedal, 0, 1);
@@ -484,10 +504,15 @@ export class BikeSim {
     }
     this.pedalling = pedal > 0.02 && this.rear.grounded;
     if (pedal > 0.02) this.crank += dt * clamp((vf / this.rear.r) * 0.42, 4, 12.5);
-    // The rider eases off the front brake as the rear wheel goes light.
-    const otb = this.rear.grounded || !this.front.grounded ? smoothstep(15, 170, this.rear.load) : 0.15;
-    const brakeTqF = brakeF * 335 * (this.front.grounded ? otb : 1);
-    const brakeTqR = brakeR * 200;
+    // Fingers feel the tyres: each lever stops short of locking its wheel and only spends grip that
+    // cornering has left over. Only the rear lever pulled all the way, on purpose, skids.
+    const cornering = Math.min(1, Math.tan(Math.min(1.2, Math.abs(lean - this.feelBank))) / this.feelMu);
+    const hold = 0.88 * Math.sqrt(Math.max(0.03, 1 - cornering * cornering));
+    // The rider eases off the front brake as the rear wheel goes light, sooner in a corner, where the
+    // rear needs weight on it to follow the front round.
+    const otb = this.rear.grounded || !this.front.grounded ? smoothstep(15 + 130 * cornering, 170 + 330 * cornering, this.rear.load) : 0.15;
+    const brakeTqF = Math.min(brakeF * 335 * (this.front.grounded ? otb : 1), this.gripTorque(this.front, hold));
+    const brakeTqR = brakeR > 0.9 ? brakeR * 200 : Math.min(brakeR * 200, this.gripTorque(this.rear, hold));
 
     this.Fx = this.Fy = this.Fz = 0;
     this.Tx = this.Ty = this.Tz = 0;
@@ -504,11 +529,22 @@ export class BikeSim {
     const Fu = this.Fx * ux + this.Fy * uy + this.Fz * uz;
     this.fuFilt += (Fu - this.fuFilt) * (1 - Math.exp(-dt / 0.07));
     const pump = clamp(c.pump, -1, 1);
-    const sTarget = pump > 0 ? pump * (S_MAX - 0.01) : pump * -(S_MIN + 0.03);
+    let sTarget = pump > 0 ? pump * (S_MAX - 0.01) : pump * -(S_MIN + 0.03);
+    // Legs reach for the ground just before touchdown, so there is more of them to land on.
+    if (this.flying && this.landIn < 0.25 && Math.abs(pump) < 0.1) sTarget = S_MAX - 0.02;
+    this.updateHop(dt, pump);
+    const hop = this.hopT >= 0 ? this.hopPower : 0;
+    const tuck = hop > 0 && !this.rear.grounded && this.hopT > 0.08;
+    // Same legs as pumping. A hop fires them as hard as they go, then folds them so the bike
+    // comes up under the rider, and reaches for the ground again on the way down.
+    if (tuck) sTarget = this.vy > -1.1 ? -0.24 * hop : 0;
+    else if (hop > 0) sTarget = S_MAX - 0.01;
     // Legs move the body at a finite rate, which also spreads each push through the compression.
-    this.sCmd += clamp(sTarget - this.sCmd, -2.2 * dt, 2.2 * dt);
-    let legs = this.fuFilt * this.RM + 9000 * (this.sCmd - this.s) - (560 + LEG * (1 - Math.abs(pump))) * this.sd;
-    legs = clamp(legs, -260, 2600);
+    const rate = 2.2 + 1.3 * hop;
+    this.sCmd += clamp(sTarget - this.sCmd, -rate * dt, rate * dt);
+    let legs = this.fuFilt * this.RM + 9000 * (this.sCmd - this.s) - (560 + LEG * (1 - Math.max(Math.abs(pump), hop))) * this.sd;
+    // Pulling up needs hands and hooked feet, so it is far weaker than pushing down.
+    legs = clamp(legs, -260 - 440 * hop, 2600 + 900 * hop);
     if (this.s > S_MAX) legs -= 60000 * (this.s - S_MAX) + 700 * Math.max(this.sd, 0);
     else if (this.s < S_MIN) legs += 60000 * (S_MIN - this.s) - 700 * Math.min(this.sd, 0);
     const sdd = legs * (1 / M_RIDER + 1 / this.spec.mass) - Fu / this.spec.mass;
@@ -533,9 +569,11 @@ export class BikeSim {
     // On the ground: balance (stands in for counter-steering and hip movement).
     // Positive rotation about the forward axis tips the bike to the right, i.e. reduces lean.
     const ag = this.agility;
-    let tRoll = -clamp(5200 * ag * (leanTarget - lean) + 1350 * Math.sqrt(ag) * wRoll, -1500 * ag, 1500 * ag) * load;
+    let tRoll = -clamp(8200 * ag * (leanTarget - lean) + 1150 * Math.sqrt(ag) * wRoll, -2100 * ag, 2100 * ag) * load;
     let tYaw = flick * 280 * load;
     let tPitch = leanIn * 260 * load;
+    // Hopping: hips go back and the bars come up first, so the front leads and the rear follows.
+    if (hop > 0 && this.hopT < 0.16 && this.rear.grounded) tPitch -= 330 * hop * load;
 
     // With one wheel on the ground the rider moves their hips to keep the bike level with the
     // slope (stops rear-wheel bucks turning into a trip over the bars). Pulling the stick
@@ -543,10 +581,10 @@ export class BikeSim {
     {
       const one = this.rear.grounded !== this.front.grounded;
       const w = this.rear.grounded ? this.rear : this.front;
-      if (one && vf > 1) {
+      if (one && vf > 1 && hop === 0) {
         const slopePitch = Math.atan2(-(w.nx * hx + w.nz * hz), Math.max(0.2, w.ny));
         const gain = (1 - Math.abs(leanIn)) * Math.min(1, load * 3);
-        tPitch -= clamp(900 * (slopePitch - pitchUp) + 260 * wPitch, -380, 380) * gain;
+        tPitch -= (clamp(900 * (slopePitch - pitchUp), -380, 380) + clamp(260 * wPitch, -650, 650)) * gain;
       }
     }
 
@@ -556,14 +594,25 @@ export class BikeSim {
     let whip = 0;
     if (vh > 1.5) whip = Math.atan2(this.vz * hx - this.vx * hz, this.vx * hx + this.vz * hz);
     this.whipAngle = whip;
+    // On the ground an unasked-for slide is caught with hips and bars. Flicking or yanking the rear
+    // brake is asking for it.
+    if (vh > 2 && brakeR <= 0.9) {
+      const loose = whip - clamp(whip, -0.06, 0.06);
+      tYaw -= clamp(1500 * loose + (loose !== 0 ? 90 * wYaw : 0), -260, 260) * load * (1 - Math.min(1, Math.abs(flick) * 2));
+    }
     if (air > 0.01) {
       const whipTarget = flick * 1.25;
-      tYaw += clamp(640 * (whipTarget - whip) - 112 * wYaw, -240, 240) * air * (vh > 1.5 ? 1 : 0);
+      tYaw += (clamp(640 * (whipTarget - whip), -240, 240) - clamp(112 * wYaw, -360, 360)) * air * (vh > 1.5 ? 1 : 0);
       const rollTarget = -0.45 * flick - 0.3 * this.steerIn;
-      tRoll -= clamp(470 * (rollTarget - lean) + 125 * wRoll, -130, 130) * air;
+      // Steadying a roll is stronger than starting one, or a wheel leaving the ground mid-lean would tip the bike over.
+      tRoll -= (clamp(470 * (rollTarget - lean), -130, 130) + clamp(135 * wRoll, -420, 420)) * air;
       const arc = vh > 1.5 ? Math.atan2(this.vy, vh) : pitchUp;
-      const pitchTarget = clamp(arc * 0.85, -0.75, 0.6) - leanIn * 0.5;
-      tPitch += -clamp(750 * (pitchTarget - pitchUp) + 240 * wPitch, -200, 200) * air;
+      // Follow the arc at first, then match the ground being landed on, rear wheel a touch early.
+      this.spotLanding(dt);
+      const ready = this.landIn < 0.6 ? 1 - smoothstep(0.2, 0.6, this.landIn) : 0;
+      const level = clamp(arc * 0.85, -0.75, 0.6) * (1 - ready) + clamp(this.landPitch + 0.05, -0.85, 0.5) * ready;
+      const pitchTarget = level - leanIn * 0.5;
+      tPitch -= (clamp(750 * (pitchTarget - pitchUp), -220, 220) + clamp(240 * wPitch, -600, 600)) * air;
       if (Math.abs(whip) > this.maxWhip) this.maxWhip = Math.abs(whip);
     }
     this.Tx += lx * tPitch + ux * tYaw + fx * tRoll;
@@ -608,6 +657,77 @@ export class BikeSim {
     this.airborne = this.flying;
 
     this.checkCrash(dt, totalN);
+  }
+
+  /** Where the current flight comes down: how soon, and the slope there along the direction of travel. */
+  private spotLanding(dt: number): void {
+    this.landIn -= dt;
+    this.spotTimer -= dt;
+    if (this.spotTimer > 0) return;
+    this.spotTimer = 0.04;
+    this.landIn = 9;
+    const vh = Math.hypot(this.vx, this.vz);
+    if (vh < 1.5) return;
+    const t = this.terrain;
+    for (let a = 0.04; a < 1.2; a += 0.04) {
+      const x = this.px + this.vx * a;
+      const z = this.pz + this.vz * a;
+      if (this.py + this.vy * a - 0.5 * G * a * a - this.spec.bb - COM_Y > t.heightAt(x, z)) continue;
+      const dx = (this.vx / vh) * 0.7;
+      const dz = (this.vz / vh) * 0.7;
+      this.landIn = a;
+      this.landPitch = Math.atan2(t.heightAt(x + dx, z + dz) - t.heightAt(x - dx, z - dz), 1.4);
+      return;
+    }
+  }
+
+  /** Tightest curvature (1/m) the rider will ask for turning to a side (+ = left) at speed^2 `v2`. */
+  maxCurvature(side: number, v2 = Math.max(this.speed * this.speed, 0.25)): number {
+    const bank = this.feelBank * Math.sign(side);
+    const lean = clamp(Math.atan(this.feelMu * LEAN_GRIP) + 0.9 * bank, 0.3, MAX_LEAN);
+    return Math.min((1 / 2.1) * (1.27 / this.spec.wheelbase), (G * Math.tan(lean)) / v2);
+  }
+
+  private wheelMu(w: Wheel): number {
+    const f = w.surface;
+    if (!f) return 0.9;
+    const soft = f.kind === 'loose' || f.kind === 'offtrack' || f.kind === 'roots';
+    return f.mu * (soft ? this.spec.gripSoft : this.spec.gripHard);
+  }
+
+  /** Brake torque that uses `share` of the grip a wheel has right now. */
+  private gripTorque(w: Wheel, share: number): number {
+    return w.grounded ? share * this.wheelMu(w) * w.load * w.r : 60;
+  }
+
+  private feelGround(dt: number, sx: number, sz: number): void {
+    const { rear, front } = this;
+    if (!rear.grounded && !front.grounded) return;
+    const k = 1 - Math.exp(-dt * 12);
+    this.feelMu += (Math.min(this.wheelMu(rear), this.wheelMu(front)) - this.feelMu) * k;
+    const kb = 1 - Math.exp(-dt * 5);
+    const nx = rear.nx + front.nx;
+    const nz = rear.nz + front.nz;
+    const bank = Math.atan2(nx * sx + nz * sz, rear.ny + front.ny);
+    this.feelBank += (clamp(bank, -0.6, 0.6) - this.feelBank) * kb;
+  }
+
+  /** A quick release from a crouch is a hop; a slower push is just a pump. */
+  private updateHop(dt: number, pump: number): void {
+    if (pump < -0.5) {
+      this.crouchTime = this.sinceCrouch > 0 ? 0 : this.crouchTime + dt;
+      this.sinceCrouch = 0;
+    } else this.sinceCrouch += dt;
+    if (this.hopT >= 0) {
+      this.hopT += dt;
+      const down = this.hopT > 0.3 && this.rear.grounded;
+      if (down || this.hopT > 1.2 || pump < -0.5) this.hopT = -1;
+    } else if (pump > 0.5 && this.sinceCrouch < 0.1 && this.s < -0.06 && this.rear.grounded) {
+      this.hopT = 0;
+      // Get properly low first and the whole push is there; a dab at it gives a small hop.
+      this.hopPower = smoothstep(0, 0.24, -this.s) * clamp(0.3 + this.crouchTime * 2, 0, 1);
+      this.sinceCrouch = 1;
+    }
   }
 
   private wheelForces(
@@ -802,8 +922,7 @@ export class BikeSim {
 
     const surf = t.surfaceAt(cx, cz);
     w.surface = surf;
-    const soft = surf.kind === 'loose' || surf.kind === 'offtrack' || surf.kind === 'roots';
-    const mu = surf.mu * (soft ? this.spec.gripSoft : this.spec.gripHard);
+    const mu = this.wheelMu(w);
     const cap = mu * Fn;
 
     // Longitudinal: assume the tyre rolls without slipping and find the force that requires;
@@ -844,7 +963,7 @@ export class BikeSim {
       const sg = clamp(-(axx * nx + axy * ny + axz * nz), -0.77, 0.77);
       const camber = sg / Math.sqrt(1 - sg * sg);
       const muLat = mu * gripScale;
-      const demand = (-9 * alpha + 0.9 * camber) / muLat;
+      const demand = (-9 * alpha + 0.95 * camber) / muLat;
       const used = Flong / cap;
       Flat = muLat * Fn * tyreCurve(demand) * Math.sqrt(Math.max(0, 1 - 0.85 * used * used));
       w.slide = Math.abs(demand) > 2.2 ? Math.abs(vLat) : 0;
@@ -904,6 +1023,11 @@ export class BikeSim {
   private checkCrash(dt: number, totalN: number): void {
     const t = this.terrain;
     const p = this.nTmp;
+    // Upside down: there is no riding out of that.
+    if (this.uy < -0.2) {
+      this.crash('fall');
+      return;
+    }
     for (const [bx, by, bz, onRider] of BODY_POINTS) {
       this.toWorld(bx, by + (onRider ? this.s : 0), bz, p);
       if (p.y < t.heightAt(p.x, p.z) - 0.02) {
@@ -911,8 +1035,10 @@ export class BikeSim {
         return;
       }
     }
-    // Sustained overload: suspension and legs are bottomed out and the hit goes into the rider.
-    if (totalN > 10.5 * this.M * G) this.overload += dt;
+    // Sustained overload: the hit goes into the rider. Bent legs take a good deal more than legs
+    // that have already folded as far as they go.
+    const left = smoothstep(S_MIN, S_MIN + 0.18, this.s);
+    if (totalN > (10.5 + 9 * left) * this.M * G) this.overload += dt;
     else this.overload = 0;
     if (this.overload > 0.012) {
       this.crash('impact');
