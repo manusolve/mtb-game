@@ -1,0 +1,223 @@
+# Fall Line development log
+
+A running record of what was asked for, what was done, what was measured and what is still open.
+Newest status is at the top; the log below it is in time order. Times are UTC.
+
+**Keeping this current:** add an entry with every change to the game, in the same commit. Say what was
+asked, what changed, how it was checked, and anything that failed or is unfinished. `AGENTS.md` tells coding
+agents to do the same.
+
+## Status
+
+| Request | State |
+|---|---|
+| Turning less sluggish | Done |
+| More grip | Done |
+| Braking without skidding the rear | Done |
+| Bunny hops using the pumping physics | Done |
+| Better-looking bikes, full-suspension frames like the reference photo | Done |
+| Slanted, off-centre lettering on the down tube | Done |
+| Xbox controller diagram on the Controls page | Done |
+| Test run and screenshots of every feature | Done on the new version: 99 screenshots, 116 scripted checks passing |
+| This log | Kept in this file |
+
+### Open problems
+
+- In the last sweep of 90 test-rider runs (five bikes, two trails, nine speed limits), 7 ended in a crash. By
+  position and impact: three came up short on Black Ridge's gap at the slowest limit, three landed hard past a
+  jump at the higher limits, and one was the hardtail landing hard after the blind roll.
+- Handling has been judged by measurements and the test rider only. It still needs a person to ride it.
+- On very short windows (390 px tall) the trail list overlaps the menu header.
+- Frame rate on a real graphics card has not been measured; this machine has none.
+
+## Log
+
+### 2026-12-31, before this session (from git history)
+
+- **22:25 `ba4c918`** First playable version: physics, two trails, renderer and UI.
+- **22:34 `68a0d9c`** Trails rebuilt as technical singletrack. New rider, foliage and mountains.
+- **23:08 `854c3af`** Garage, five bikes with working suspension, ragdoll crashes and crash camera.
+
+### 23:13 Request: screenshots of every feature, and a test run
+
+- Cloned the repo. All 47 tests passed and the production build succeeded.
+- Wrote throwaway capture scripts outside the repo. They run the real game in headless Chrome through its
+  `?debug` stepping hook. There is no GPU on this machine, so each frame takes about 16 seconds to draw.
+- The built-in test rider finished both trails on the Anvil with no crashes:
+
+  | Trail | Time | Top speed | Medal |
+  |---|---|---|---|
+  | Pinewood Flow | 1:45.63 | 43 km/h | Bronze |
+  | Black Ridge | 2:06.27 | 44 km/h | None |
+
+- 49 screenshots taken: 24 on Pinewood Flow, 25 on Black Ridge. They cover the countdown, trail features,
+  splits and finish screens.
+- 53 scripted checks passed and none failed, including saved bests, split deltas, Ride again and a clean
+  browser console. These show the game works. They say nothing about how it feels to ride.
+- The menu, tricks, crash and garage scripts were written but stopped before producing any screenshots,
+  because the next request was about to change how those things look and behave.
+
+### 23:29 Request: handling is bad, bikes are ugly, add an Xbox controller diagram
+
+Reported: sluggish turning, poor grip, braking skids the rear wheel, unresponsive. Measured before changing
+anything, on the Anvil unless noted:
+
+| Complaint | Measured | Cause |
+|---|---|---|
+| Braking skids the rear | Rear wheel locked 96-98% of the time under normal braking | Brake force ignored available grip |
+| Sluggish turning | 0.40-0.42 s to lean 30 degrees | Roll control heavily overdamped, slow steering ramp |
+| Poor grip | Rider leaned up to 43 degrees on every surface | More lean than loose ground could hold, so the bike slid wide |
+
+Took reference renders of all five bikes. Faults seen: arched top tubes, noodle-like down tubes, murky lighting.
+
+### 23:31 Request: bunny hops, using the same physics as pumping
+
+A hop already existed (hold and release Space or A) but barely worked: after a half-second crouch the rear
+wheel rose 2-3 cm on the four full-suspension bikes and 8-9 cm on the hardtail.
+
+### 23:33 Handling and hop rework (`src/physics/bike.ts` and others)
+
+- **Braking:** levers now stop short of locking a wheel and ease off in corners. Pulling only the rear brake
+  fully still skids on purpose. The rider also moves further back under braking.
+- **Steering:** faster input ramps, quicker bars and a much less damped lean. Gamepad stick curve is less soft.
+- **Grip:** higher grip on all surfaces, and the rider now leans only as far as the ground and its banking allow.
+- **Hops:** a quick release from a crouch fires the same legs used for pumping, then folds them so the bike
+  comes up. A slow release is still a pump. There is no scripted upward boost. A short nose-up effort lifts the
+  front first.
+- The test rider now uses the bike's own turning limit instead of a fixed number.
+
+| Anvil | Before | After |
+|---|---|---|
+| Rear lock-up in normal braking | 96-98% | 0% |
+| Time to lean 30 degrees, hardpack | 0.40-0.42 s | 0.25-0.26 s |
+| Time to lean 30 degrees, roots | 0.40 s | 0.33-0.35 s |
+| Stop from 47 km/h on a 20% slope | 19.5 m | 18.1 m |
+| Rear wheel height, 0.6 s crouch | about 3 cm | 34 cm |
+| Rear wheel height, 0.3 s crouch | not measured | 61 cm |
+
+Tried and changed along the way:
+
+- The first version spun out in slow full-lock turns and crashed on a hard left-right flick at 47 km/h.
+  Fixed by leaning on less of the grip and softening the lean response.
+- Hops first peaked at 94-101 cm on the Sprig and Gatepost. Leg power was cut.
+- The Gatepost could be tipped over in the air by a wheel leaving the ground mid-lean, and once ended up with
+  invalid (NaN) physics values. The rider can now stop a roll in the air, and being upside down counts as a crash.
+- Added tests for wheel lock-up, quick changes of lean and hop height. One existing test (the short bike turns
+  faster) was changed to measure at 0.16 s instead of 0.35 s, because both bikes now reach full lean by then.
+
+### 23:36 Request: full-suspension frames should look like the reference photo
+
+The photo shows a raw aluminium downhill bike. Traits to copy: straight tubes, a gusset at the head tube, a low
+top-tube joint with a stub seat mast above it, a large rocker plate driving an upright coil shock, a dark boxy
+swingarm, a gold fork, and chunky tyres with sidewall lettering.
+
+### 23:38 Hardtail falls: finding the cause
+
+Ran the Gatepost and Sprig down both trails at ten speed limits each (40 runs), undoing one change at a time:
+
+| Change undone | Failed runs out of 40 |
+|---|---|
+| None | 8 |
+| Stiffer tyre side response | 3 |
+| Further-back braking position | 5 |
+| Quicker bars | 6 |
+| Quicker lean | 8 |
+| Leaning on banked ground | 10 |
+
+The stiffer tyre response is the main cause.
+
+The version before the rework failed 7 of the same 40 runs, so undoing the stiffer tyre response leaves the
+bikes steadier than they were.
+
+### 23:39 Request: this log
+
+Created `DEVLOG.md`, and `AGENTS.md` so that future agent sessions keep it updated.
+
+### 23:41 Hardtail fix
+
+Put the tyre side response back to its original stiffness and kept everything else. All tests pass. In a sweep of
+all five bikes on both trails at four speed limits (40 runs), two failed, both on the Gatepost.
+
+### 23:42 Request: screenshot of slanted lettering on the Anvil
+
+The name was placed for a curved tube, so it sat at an angle and ran off the edge. It is now upright bold type,
+centred on the down tube and lined up with it.
+
+### 23:43 New frames (`src/render/bikeModel.ts`, `linkage.ts`, `shapes.ts`)
+
+- All four full-suspension bikes: straight box-section tubes, head gusset with a cut-out, low top-tube joint with
+  a stub seat mast, machined block at the bottom bracket, boxier swingarms.
+- The Anvil now follows the reference photo: raw metal frame, dark swingarm, gold fork and upright orange coil.
+  Saved Anvil builds keep their own colours; "Back to factory colours" applies the new ones.
+- Tyres are darker with yellow sidewall lettering, rims are deeper, the front mudguard sits close to the tyre, and
+  the garage is brighter.
+- The first Anvil linkage passed the tests but was nearly in line, so the rocker flipped downwards. Found by
+  looking at the render. Moved the pivots, then checked the rocker angle through the whole travel.
+
+### 23:46 Xbox controller diagram
+
+Drawn as an inline SVG on the Controls page with every button labelled. The keyboard list sits beside it and the
+device in use is underlined. On narrow screens the two stack and scroll.
+
+### 23:47 Checks
+
+- 61 tests pass (47 before, 14 added) and the production build succeeds.
+- Started recapturing every feature on the new version, and a separate code review of the changes.
+
+### 23:49 Code review findings, both fixed
+
+- **Full brake in a corner spun the bike** (up to 1.7 rad out of line, also in the old version). Braking and
+  cornering each spent grip without regard to the other. Braking now uses only what cornering leaves, the rider
+  keeps weight on the rear wheel, and an accidental slide is caught. Now at most 0.14 rad.
+- **Pressing A or Space to resume or respawn also made the bike hop.** The button is now ignored until released.
+
+### 23:50 Request: make the Anvil look like the photo
+
+Took the key points from the photo using the wheelbase as the scale, and compared renders side by side. Lower
+rocker, thicker dark swingarm, thicker spring, higher head tube, steeper down tube, silver cranks, purple
+calipers, gold chain, bigger tyre knobs. The dual-crown bikes' bars rose 2.5 cm as a result. The Anvil's number
+plate is off by default. Known differences from the photo: the head gusset is plainer, there are no rim graphics,
+and it carries its own name. Design work stopped here on request.
+
+### 23:54 Request: perfect the physics
+
+Stress-tested with 90 trail runs and 120 runs of random key-mashing, up to 30 s each.
+
+| | Before this step | After |
+|---|---|---|
+| Key-mashing crashes | 7 of 120 | 0 of 120 |
+| Trail runs ending in a crash | 8 of 90 | 7 of 90 |
+| Invalid physics values | 0 | 0 |
+
+- **Landings:** the rider now spots the landing and matches the bike to the slope. Before, the bike followed the
+  arc of the jump and could hit flat ground 30 degrees nose-down.
+- **Absorbing:** legs reach for the ground before touchdown, and a hit counts as a crash only when suspension and
+  legs cannot take it. All bikes ride out a 2 m drop to flat; the Anvil, Magpie and Drover take 2.5 m. All crash
+  at 4 m.
+- **Kicks from rocks:** the rider can stop unwanted pitch and yaw faster, which ended the hardtail's nose-overs.
+- The first version of the landing change raised trail crashes to 10 of 90; the leg absorption brought it to 7.
+
+Final numbers:
+
+| Bike | Lean 30 degrees, hardpack | Stop from 47 km/h, 20% slope | Hop, 0.08 s dab | Hop, 0.3 s crouch |
+|---|---|---|---|---|
+| Anvil | 0.25 s | 18.1 m | 4 cm | 61 cm |
+| Magpie | 0.23 s | 19.6 m | 8 cm | 68 cm |
+| Drover | 0.23 s | 18.9 m | 10 cm | 72 cm |
+| Sprig | 0.21 s | 20.0 m | 14 cm | 79 cm |
+| Gatepost | 0.23 s | 18.3 m | 22 cm | 87 cm |
+
+A crouch held past about half a second gives a lower hop (34-55 cm), because the suspension has settled.
+82 tests pass and the production build succeeds.
+
+### 00:28 (1 January 2027) Full recapture and test run
+
+- 99 screenshots of the menus, controls, both trails, tricks, first person, crashes and the garage.
+- 116 scripted checks pass in the real game, including all five bikes finishing both trails without a crash.
+  The Anvil took 1:44.18 on Pinewood Flow and 2:04.33 on Black Ridge.
+- Bunny hops confirmed in the game from Space, A and the right stick: 57-58 cm from a 0.3 s crouch. Resuming
+  with Space or A no longer hops.
+- The first pass had nine failed checks. All were mistakes in the capture scripts (wrong key for the page, no
+  plate on the new Anvil, a jump taken too slowly, a key pressed before the first frame). Corrected and rerun.
+- The images showed that brightening the garage had made its text hard to read. Darkened behind the panel and
+  retook the garage shots.

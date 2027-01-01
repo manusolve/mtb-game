@@ -56,7 +56,7 @@ export function specFor(build: Build): BikeSpec {
   const d = { y: Math.sin(head), z: -Math.cos(head) };
   const frontSag = fork.travel * (fork.spring === 'coil' ? 0.27 : 0.24);
   // Crown sits a fixed length above the axle at full extension; the head tube runs up from there.
-  const crown = fork.travel + 0.4 - frontSag;
+  const crown = fork.travel + (fork.dualCrown ? 0.425 : 0.4) - frontSag;
   const top = crown + 0.13;
   return {
     mass,

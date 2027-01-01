@@ -295,6 +295,7 @@ export class Game {
     this.input.clearActions();
     this.autopilot = this.demo ? new Autopilot(track, i === 0 ? 11 : 9) : null;
     this.ui.showRide(LEVELS[i]);
+    this.input.blockCrouch();
   }
 
   private setPaused(p: boolean): void {
@@ -302,6 +303,7 @@ export class Game {
     this.paused = p;
     if (p) this.ui.showPause();
     else this.ui.hideOverlays();
+    this.input.blockCrouch();
     this.input.clearActions();
   }
 
@@ -311,6 +313,7 @@ export class Game {
     this.placeAt(cp + (this.nextCp > 0 ? 2 : 0), this.nextCp > 0 ? 4 : 0);
     this.offTimer = 0;
     this.ui.crash(false);
+    this.input.blockCrouch();
     this.rider.setFirstPerson(this.firstPerson);
     if (this.autopilot) this.autopilot.s = this.progress;
   }

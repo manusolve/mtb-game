@@ -131,7 +131,7 @@ export const BASE_PAINT: Paint = {
   frame: '#2f4a3c', swingarm: '#2f4a3c', link: '#1b1b1d', decal: '#d9d2bf', seatpost: '#1b1b1d', saddle: '#141414',
   lowers: '#1b1b1d', stanchion: '#b98f3a', crown: '#1b1b1d', spring: '#c2622c', shock: '#26272a',
   bars: '#1b1b1d', stem: '#1b1b1d', grips: '#141414', levers: '#2a2b2e', hoses: '#111111',
-  rimF: '#1e1e20', rimR: '#1e1e20', hubs: '#1e1e20', spokes: '#8d9095', tyres: '#2b2b2b', rotors: '#9da0a5', calipers: '#2a2b2e',
+  rimF: '#1e1e20', rimR: '#1e1e20', hubs: '#1e1e20', spokes: '#8d9095', tyres: '#1a1a1a', rotors: '#9da0a5', calipers: '#2a2b2e',
   cranks: '#1e1e20', ring: '#2a2b2e', chain: '#7c7a74', cassette: '#8b8b88', mech: '#26272a', pedals: '#26272a',
   guards: '#141414', plate: '#ece8de', number: '#17181a', bash: '#1b1b1d', bottle: '#c9c6bd', strap: '#4a4338', light: '#1b1b1d', brace: '#2a2b2e',
   helmet: '#d9d6cd', helmetTrim: '#1b1e22', peak: '#d9d6cd', lens: '#25323f', jersey: '#8f2f22', jerseyTrim: '#1d2126', jerseyBand: '#ded8ca', pants: '#2b2e33', pantsTrim: '#8f2f22', gloves: '#141414', shoes: '#19191a',
@@ -150,7 +150,9 @@ export const BIKES: BikeDef[] = [
     id: 'anvil', name: 'Anvil', kind: 'Race downhill, 29"', style: 'dh',
     blurb: 'Long and slack. Steady at speed and in rough ground, slow to turn round tight corners.',
     head: 62.8, chainstay: 0.452, wheelbase: 1.305, bb: 0.345, wheelFront: W29, wheelRear: W29,
-    rearTravel: 0.2, designFork: 0.203, maxFork: 0.203, dualCrown: true, mass: 9.6, linkage: 0.5, paint: {}, fork: 'f40', shock: 'dhx', tyre: 'all',
+    rearTravel: 0.2, designFork: 0.203, maxFork: 0.203, dualCrown: true, mass: 9.6, linkage: 0.5,
+    paint: { frame: '#c6cacd', swingarm: '#54575b', link: '#c6cacd', decal: '#c2342a', lowers: '#b0741c', stanchion: '#c08a2c', spring: '#e8591c',
+      cranks: '#c2c5c8', ring: '#3d3f8c', chain: '#b08a3a', calipers: '#a63ab8', mech: '#22335c', rimF: '#141416', rimR: '#141416' }, fork: 'f40', shock: 'dhx', tyre: 'all',
   },
   {
     id: 'magpie', name: 'Magpie', kind: 'Bike park, mixed wheels', style: 'dh',
@@ -207,7 +209,7 @@ export function shocksFor(b: BikeDef): ShockDef[] {
 
 export function defaultBuild(id: string): Build {
   const b = bikeById(id);
-  return { bike: b.id, fork: b.fork, shock: b.shock, tyre: b.tyre, finish: b.id === 'gatepost' ? 'raw' : 'gloss', number: '27', accessories: b.dualCrown ? ['plate', 'guardF', 'chainguide'] : ['plate', 'guardF'], paint: { ...BASE_PAINT, ...b.paint } };
+  return { bike: b.id, fork: b.fork, shock: b.shock, tyre: b.tyre, finish: b.id === 'gatepost' || b.id === 'anvil' ? 'raw' : 'gloss', number: '27', accessories: b.id === 'anvil' ? ['guardF', 'chainguide'] : b.dualCrown ? ['plate', 'guardF', 'chainguide'] : ['plate', 'guardF'], paint: { ...BASE_PAINT, ...b.paint } };
 }
 
 /** Accept anything that came out of storage and turn it into a valid build for the bike. */

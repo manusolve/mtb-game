@@ -29,11 +29,11 @@ export class Garage {
   ) {
     const pm = new THREE.PMREMGenerator(renderer);
     this.scene.environment = pm.fromScene(new RoomEnvironment(), 0.03).texture;
-    this.scene.environmentIntensity = 0.55;
+    this.scene.environmentIntensity = 0.7;
     pm.dispose();
     this.scene.background = new THREE.Color(0x1a1b1a);
 
-    const floor = new THREE.Mesh(new THREE.CircleGeometry(9, 64), new THREE.MeshStandardMaterial({ color: 0x232321, roughness: 0.9 }));
+    const floor = new THREE.Mesh(new THREE.CircleGeometry(9, 64), new THREE.MeshStandardMaterial({ color: 0x393937, roughness: 0.9 }));
     floor.rotation.x = -Math.PI / 2;
     floor.receiveShadow = true;
     this.scene.add(floor);
@@ -43,13 +43,13 @@ export class Garage {
       new THREE.ShaderMaterial({
         side: THREE.BackSide,
         vertexShader: 'varying vec3 p; void main(){ p = position; gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0); }',
-        fragmentShader: 'varying vec3 p; void main(){ float h = smoothstep(-3.0, 1.6, p.y); vec3 c = mix(vec3(0.075, 0.073, 0.068), vec3(0.018, 0.018, 0.0175), h); gl_FragColor = vec4(c, 1.0); }',
+        fragmentShader: 'varying vec3 p; void main(){ float h = smoothstep(-3.0, 1.6, p.y); vec3 c = mix(vec3(0.21, 0.205, 0.195), vec3(0.055, 0.056, 0.058), h); gl_FragColor = vec4(c, 1.0); }',
       }),
     );
     wall.position.y = 3;
     this.scene.add(wall);
 
-    const key = new THREE.SpotLight(0xfff1df, 95, 14, 0.5, 0.7, 2);
+    const key = new THREE.SpotLight(0xfff1df, 62, 14, 0.5, 0.7, 2);
     key.position.set(2.6, 4.2, 2.4);
     key.target.position.set(0, 0.3, 0.1);
     key.castShadow = true;

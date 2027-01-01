@@ -51,8 +51,7 @@ export class Autopilot {
     // sin of the angle from heading to target; positive when the target is to the left.
     const sinErr = (dx * hz - dz * hx) / dist;
     const kappa = (2 * sinErr) / dist;
-    const kMax = Math.min(1 / 2.4, (G * Math.tan((43 * Math.PI) / 180)) / (v * v));
-    c.steer = Math.max(-1, Math.min(1, -kappa / kMax));
+    c.steer = Math.max(-1, Math.min(1, -kappa / sim.maxCurvature(kappa, v * v)));
 
     const target = this.profile[Math.max(0, Math.min(this.profile.length - 1, Math.round(this.s)))];
     const err = sim.speed - target;

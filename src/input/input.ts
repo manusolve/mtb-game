@@ -67,6 +67,7 @@ export class Input {
   private kFlick = 0;
   private kLean = 0;
   private crouchHeld = false;
+  private crouchBlocked = false;
   private pop = 0;
 
   constructor() {
@@ -97,6 +98,13 @@ export class Input {
     this.actions.clear();
   }
 
+  /** The crouch button doubles as confirm: ignore it until it has been let go, so a menu press is not a hop. */
+  blockCrouch(): void {
+    this.crouchBlocked = true;
+    this.crouchHeld = false;
+    this.pop = 0;
+  }
+
   private pad(): Gamepad | null {
     const pads = navigator.getGamepads ? navigator.getGamepads() : [];
     for (const p of pads) if (p && p.connected && p.axes.length >= 4 && p.buttons.length >= 10) return p;
@@ -119,7 +127,7 @@ export class Input {
 
     // Keyboard, with ramps so digital keys behave like progressive levers.
     const steerT = (down('KeyD', 'ArrowRight') ? 1 : 0) - (down('KeyA', 'ArrowLeft') ? 1 : 0);
-    this.kSteer = approach(this.kSteer, steerT, steerT === 0 || steerT * this.kSteer < 0 ? 7 : 3.2, dt);
+    this.kSteer = approach(this.kSteer, steerT, steerT === 0 || steerT * this.kSteer < 0 ? 12 : 6.5, dt);
     this.kPedal = approach(this.kPedal, down('KeyW', 'ArrowUp') ? 1 : 0, 6, dt);
     this.kBrake = approach(this.kBrake, down('KeyS', 'ArrowDown') ? 1 : 0, down('KeyS', 'ArrowDown') ? 3.5 : 10, dt);
     this.kFlick = approach(this.kFlick, (down('KeyE', 'KeyL') ? 1 : 0) - (down('KeyQ', 'KeyJ') ? 1 : 0), 9, dt);
@@ -147,7 +155,7 @@ export class Input {
       const active = lx !== 0 || ly !== 0 || rx !== 0 || ry !== 0 || p.buttons.some((x) => x.pressed);
       if (active) this.device = 'gamepad';
       if (this.device === 'gamepad') {
-        steer = Math.sign(lx) * Math.abs(lx) ** 1.35;
+        steer = Math.sign(lx) * Math.abs(lx) ** 1.2;
         lean = -ly;
         flick = rx;
         pumpAxis = -ry;
@@ -172,6 +180,8 @@ export class Input {
       this.stickPrev.y = sy;
     }
 
+    if (!crouch) this.crouchBlocked = false;
+    else if (this.crouchBlocked) crouch = false;
     // Pump button: hold to crouch and pre-load, release to drive the legs out.
     if (crouch) this.pop = 0;
     else if (this.crouchHeld) this.pop = 0.34;

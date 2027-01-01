@@ -80,6 +80,7 @@ export class Ui {
     for (const x of PAGES) $(`page-${x}`).classList.toggle('hidden', x !== p);
     document.querySelectorAll<HTMLButtonElement>('#top nav button').forEach((b) => b.classList.toggle('on', b.dataset.page === p));
     $('menu').classList.toggle('garage', p === 'garage');
+    $('menu').classList.toggle('controls', p === 'controls');
     $('spec').classList.toggle('hidden', p !== 'garage');
     this.setFocus(null);
     if (p === 'garage') this.garage.open(this.garage.tab);
@@ -91,9 +92,9 @@ export class Ui {
     if (device === this.device) return;
     this.device = device;
     const pad = device === 'gamepad';
-    $('controls-pad').classList.toggle('hidden', !pad);
-    $('controls-keys').classList.toggle('hidden', pad);
-    $('controls-device').textContent = pad ? 'Gamepad' : 'Keyboard';
+    // Both are always shown; the one in use is marked.
+    $('controls-pad').classList.toggle('on', pad);
+    $('controls-keys').classList.toggle('on', !pad);
   }
 
   private show(screen: Screen): void {
