@@ -323,7 +323,10 @@ export class Ui {
         this.focusFirst();
         this.onNavigate();
       }
-      if ((input.take('back') || input.take('pause')) && this.page !== 'ride') this.openPage('ride');
+      if ((input.take('back') || input.take('pause')) && this.page !== 'ride') {
+        if (this.focused?.closest('#swatches')) this.focusPart();
+        else this.openPage('ride');
+      }
       if (confirm && typing) (document.activeElement as HTMLElement).blur();
       else if (confirm) {
         if (this.page === 'ride' && (!this.focused || this.focused.classList.contains('trail'))) this.onLevelStart(this.level);
@@ -337,11 +340,20 @@ export class Ui {
     const f = this.focused;
     if (!f) return;
     const at = this.reachable().indexOf(f);
+    const choosingPart = f.classList.contains('paint');
+    const choosingColour = !!f.closest('#swatches');
     f.click();
+    // Painting is a round trip: pick a part, land on its colour, pick one, and come back to the part.
+    if (choosingPart) this.setFocus($('swatches').querySelector('button.on') ?? $('swatches').querySelector('button'));
+    else if (choosingColour) this.focusPart();
     if (!f.isConnected) {
       this.focused = null;
       this.setFocus(this.reachable()[at] ?? null);
     }
+  }
+
+  private focusPart(): void {
+    this.setFocus($('garage-body').querySelector(`[data-part="${this.garage.part}"]`));
   }
 
   // --- Riding ----------------------------------------------------------------------------

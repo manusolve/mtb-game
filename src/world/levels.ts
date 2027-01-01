@@ -41,7 +41,7 @@ export interface LevelDef {
   id: string;
   name: string;
   difficulty: string;
-  grade: 'flow' | 'black' | 'double';
+  grade: 'green' | 'blue' | 'red' | 'jump' | 'black' | 'double';
   description: string;
   /** Medal times in seconds: gold, silver, bronze. */
   medals: [number, number, number];
@@ -212,12 +212,120 @@ function blackRidge(): Track {
   return b.build();
 }
 
-export const LEVELS: LevelDef[] = [
+/** Green: wide, gentle and open, long sweeping bends and nothing that leaves the ground unless you ask. */
+function meadow(): Track {
+  const b = new TrackBuilder({
+    terrain: { seed: 41, slope: 0.125, bigAmp: 1.5, bigLen: 150, detailAmp: 0.3, valley: 0.0001 },
+    halfWidth: 1.7,
+    blendWidth: 5,
+    chatter: 0.003,
+  });
+  b.forest(0.25).straight(60);
+  b.turn(50, 30, 0.6).straight(30).turn(-100, 28, 0.7);
+  b.straight(50, [[14, rollers(3, 10, 0.18)]]);
+  b.checkpoint();
+  b.forest(0.7).turn(95, 26, 0.7).straight(34).turn(-90, 26, 0.7);
+  b.straight(44, [[12, rollers(2, 11, 0.22)]]);
+  b.turn(60, 32, 0.6);
+  b.checkpoint();
+  b.forest(0.35).straight(30).turn(-70, 24, 0.8).straight(20).turn(80, 24, 0.8);
+  b.straight(56, [[16, table(0.35, 12, 3, 12)]]);
+  b.checkpoint();
+  b.forest(0.6).turn(-85, 28, 0.7).straight(30).turn(70, 30, 0.6);
+  b.straight(70, [[18, rollers(3, 11, 0.2)]]);
+  b.turn(-30, 40, 0.5).straight(40);
+  return b.build();
+}
+
+/** Blue: still smooth, but narrower and quicker, with berms, rollers and small tabletops. */
+function foxglove(): Track {
+  const b = new TrackBuilder({
+    terrain: { seed: 67, slope: 0.15, bigAmp: 2, bigLen: 135, detailAmp: 0.35, valley: 0.00012 },
+    halfWidth: 1.4,
+    blendWidth: 5,
+    chatter: 0.005,
+  });
+  b.forest(0.45).straight(46);
+  b.turn(-65, 22, 0.9).straight(16).turn(105, 20, 1);
+  b.straight(48, [[10, rollers(4, 9, 0.28)]]);
+  b.checkpoint();
+  b.forest(1).width(1.2).turn(-95, 18, 1).straight(12).turn(85, 18, 1);
+  b.straight(46, [[12, table(0.5, 15, 3, 16)]]);
+  b.turn(-75, 19, 0.9);
+  b.checkpoint();
+  b.surface('roots').rough(0.018).straight(24, [], 1 / 45);
+  b.surface('hardpack').rough(0).turn(70, 20, 0.8);
+  b.forest(0.5).width(1.4).straight(72, [
+    [10, table(0.6, 16, 3.5, 17)],
+    [42, table(0.7, 16, 4, 18)],
+  ]);
+  b.turn(-90, 18, 1);
+  b.checkpoint();
+  b.forest(0.9).turn(80, 17, 1).straight(40, [[8, rollers(3, 9, 0.35)]]).turn(-70, 18, 1);
+  b.straight(34, [[10, drop(0.45, 9)]]);
+  b.turn(55, 22, 0.9).straight(30, [], 1 / 50).turn(-60, 20, 0.9).turn(60, 20, 0.9);
+  b.checkpoint();
+  b.forest(0.45).width(1.6).straight(70, [
+    [14, table(0.7, 16, 4, 18)],
+    [46, rollers(2, 9, 0.35)],
+  ]);
+  return b.build();
+}
+
+/** Red jump line: a machine-built run of tabletops, step-downs and gaps joined by big berms. */
+function skyline(): Track {
+  const b = new TrackBuilder({
+    terrain: { seed: 83, slope: 0.16, bigAmp: 1.6, bigLen: 140, detailAmp: 0.35, valley: 0.0001 },
+    halfWidth: 1.75,
+    blendWidth: 5.5,
+    chatter: 0.003,
+  });
+  // Lips are mellow and landings long, so carrying extra speed still comes down on a slope.
+  b.forest(0.3).straight(44);
+  b.straight(84, [
+    [8, table(0.8, 18, 4, 13)],
+    [50, table(0.9, 18, 5, 13)],
+  ]);
+  b.turn(75, 19, 1);
+  b.straight(80, [
+    [12, table(1.0, 19, 5, 13)],
+    [50, drop(0.7, 9)],
+  ]);
+  b.checkpoint();
+  b.turn(-130, 17, 1);
+  b.straight(86, [
+    [10, gap(0.8, 18, 2.4, 0.7, 13)],
+    [54, table(1.1, 19, 5, 13)],
+  ]);
+  b.turn(110, 17, 1);
+  b.checkpoint();
+  b.forest(0.8).straight(52, [[6, rollers(5, 8, 0.4)]]);
+  b.turn(-95, 17, 1);
+  b.straight(86, [
+    [8, table(1.1, 20, 5, 13)],
+    [52, table(0.9, 18, 6, 13)],
+  ]);
+  b.turn(85, 18, 1);
+  b.checkpoint();
+  b.forest(0.35).straight(84, [
+    [12, gap(0.9, 19, 2.8, 0.8, 13)],
+    [54, drop(0.9, 10)],
+  ]);
+  b.turn(-80, 20, 1);
+  b.checkpoint();
+  b.width(2).straight(100, [
+    [10, table(1.3, 20, 6, 14)],
+    [60, table(0.9, 18, 5, 13)],
+  ]);
+  return b.build();
+}
+
+const ALL: LevelDef[] = [
   {
     id: 'bluebell',
     name: 'Bluebell Run',
-    difficulty: 'Red / blue flow',
-    grade: 'flow',
+    difficulty: 'Red',
+    grade: 'red',
     description: 'A smooth, fast flow trail through summer woods. Big berms, rollers, friendly jumps and two small drops. No rock gardens, no roots.',
     medals: [68, 78, 94],
     seed: 3,
@@ -254,7 +362,7 @@ export const LEVELS: LevelDef[] = [
   {
     id: 'pinewood',
     name: 'Pinewood Flow',
-    difficulty: 'Black',
+    difficulty: 'Black diamond',
     grade: 'black',
     description: 'Hand-cut singletrack through old pines. Roots, two rock gardens and a run of drops, with sweeping corners and built jumps to catch your breath on.',
     medals: [94, 108, 126],
@@ -292,7 +400,7 @@ export const LEVELS: LevelDef[] = [
   {
     id: 'blackridge',
     name: 'Black Ridge',
-    difficulty: 'Double black',
+    difficulty: 'Double black diamond',
     grade: 'double',
     description: 'Off an exposed ridge and straight down. Rock steps, blind rolls, three stacked drops, off-camber roots and a gap you have to commit to.',
     medals: [96, 110, 130],
@@ -328,4 +436,121 @@ export const LEVELS: LevelDef[] = [
     },
     build: blackRidge,
   },
+  {
+    id: 'meadow',
+    name: 'Meadow Mile',
+    difficulty: 'Green',
+    grade: 'green',
+    description: 'A wide, gentle cruise across open pasture and light woodland. Long bends and soft rollers. Learn to steer and brake here.',
+    medals: [70, 82, 100],
+    seed: 4,
+    theme: {
+      skyTop: 0x2d7fd0,
+      skyHorizon: 0xdcedf5,
+      clouds: 0.3,
+      fog: 0xc6dde2,
+      haze: 0.003,
+      sunColor: 0xfff6e2,
+      sunIntensity: 6.2,
+      sunDir: [0.2, 0.76, 0.42],
+      ambient: 1.5,
+      exposure: 1.2,
+      dirt: 0xecd0a8,
+      litter: 0xd6caa0,
+      turf: 0xc8e490,
+      rock: 0xc4c4be,
+      dust: 0xae9268,
+      grassiness: 1,
+      stoniness: 0,
+      grassTint: 0xb4d07c,
+      hillForest: 0.55,
+      speciesMix: 0.5,
+      foliage: [0xb4d49a, 0xeaf2aa],
+      rockDensity: 0.02,
+      scrub: [0x86a84e, 0xc4d46c],
+      outcrops: 0,
+      farMountains: 0x5c7c96,
+      snow: 0.15,
+    },
+    build: meadow,
+  },
+  {
+    id: 'foxglove',
+    name: 'Foxglove Trail',
+    difficulty: 'Blue',
+    grade: 'blue',
+    description: 'Smooth trail with tighter berms, rollers, small tabletops, one little drop and a short run of roots.',
+    medals: [74, 88, 108],
+    seed: 5,
+    theme: {
+      skyTop: 0x3878bc,
+      skyHorizon: 0xe6e4d6,
+      clouds: 0.45,
+      fog: 0xc8d4cc,
+      haze: 0.004,
+      sunColor: 0xffeccc,
+      sunIntensity: 6,
+      sunDir: [-0.4, 0.55, 0.52],
+      ambient: 1.4,
+      exposure: 1.18,
+      dirt: 0xe2bc92,
+      litter: 0xd0ba92,
+      turf: 0xbcd486,
+      rock: 0xc0c0ba,
+      dust: 0xa2855e,
+      grassiness: 0.92,
+      stoniness: 0.05,
+      grassTint: 0xaabe78,
+      hillForest: 0.85,
+      speciesMix: 0.45,
+      foliage: [0xa6c490, 0xe0e69c],
+      rockDensity: 0.1,
+      scrub: [0x789a48, 0xa8bc5c],
+      outcrops: 0,
+      farMountains: 0x526a80,
+      snow: 0.25,
+    },
+    build: foxglove,
+  },
+  {
+    id: 'skyline',
+    name: 'Skyline Jump Line',
+    difficulty: 'Red jump line',
+    grade: 'jump',
+    description: 'Nothing but air: tabletops, step-downs and two gaps, joined by big berms. Carry your speed and let it flow.',
+    medals: [62, 74, 92],
+    seed: 6,
+    theme: {
+      skyTop: 0x3f6fae,
+      skyHorizon: 0xf6d9b0,
+      clouds: 0.4,
+      fog: 0xdcc6ac,
+      haze: 0.0032,
+      sunColor: 0xffd29c,
+      sunIntensity: 6.4,
+      sunDir: [0.55, 0.4, 0.5],
+      ambient: 1.35,
+      exposure: 1.05,
+      dirt: 0xeab088,
+      litter: 0xd4b48c,
+      turf: 0xd0d488,
+      rock: 0xbcb4ac,
+      dust: 0xb08866,
+      grassiness: 0.75,
+      stoniness: 0.1,
+      grassTint: 0xccc480,
+      hillForest: 0.7,
+      speciesMix: 0.75,
+      foliage: [0xaabc8c, 0xe6dc96],
+      rockDensity: 0.12,
+      scrub: [0x8c9048, 0xc0a854],
+      outcrops: 0,
+      farMountains: 0x6a6478,
+      snow: 0.4,
+    },
+    build: skyline,
+  },
 ];
+
+/** Easiest first. */
+export const LEVELS: LevelDef[] = ['meadow', 'foxglove', 'bluebell', 'skyline', 'pinewood', 'blackridge'].map((id) => ALL.find((l) => l.id === id)!);

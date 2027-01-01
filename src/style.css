@@ -83,7 +83,13 @@ h2 { margin-bottom: var(--gap); font-size: 18px; }
 .trail.focus { border-color: var(--mark); box-shadow: 0 0 0 2px var(--mark); background: rgba(46, 40, 32, 0.9); }
 .grade { grid-column: 1; width: 16px; height: 16px; margin: 4px; background: #060606; outline: 1.5px solid #c9c7bf; transform: rotate(45deg); }
 .grade.double { box-shadow: 12px -12px 0 #060606, 12px -12px 0 1.5px #c9c7bf; margin-right: 14px; }
-.grade.flow { background: linear-gradient(90deg, #2f74d0 50%, #d6402f 50%); transform: none; border-radius: 3px; outline-color: #fff; }
+.grade.green, .grade.blue, .grade.red, .grade.jump { transform: none; outline-color: #fff; }
+.grade.green { background: #2f9e4f; border-radius: 50%; }
+.grade.blue { background: #2f74d0; }
+.grade.red, .grade.jump { background: #d6402f; border-radius: 3px; }
+/* A jump line carries a pair of take-off ramps on its red square. */
+.grade.jump { width: 22px; margin: 4px 1px; background: linear-gradient(#fff 0 0) bottom / 100% 0 no-repeat, #d6402f; position: relative; }
+.grade.jump::after { content: ''; position: absolute; inset: 3px 2px; background: #fff; clip-path: polygon(0 100%, 42% 10%, 42% 100%, 58% 100%, 100% 10%, 100% 100%); }
 .ride-bar { display: grid; grid-template-columns: minmax(0, 1fr) auto auto; gap: var(--gap); align-items: center; }
 .ride-bar .primary { min-width: 220px; justify-content: flex-start; }
 

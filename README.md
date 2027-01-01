@@ -13,9 +13,12 @@ npm run dev
 
 ## Trails
 
-- **Bluebell Run** (red / blue flow): smooth and fast, with berms, rollers, friendly jumps and two small drops.
-- **Pinewood Flow** (black): forest singletrack with roots, two rock gardens, drops and built jumps.
-- **Black Ridge** (double black): an exposed race track with rock steps, blind rolls, stacked drops, off-camber roots and a gap.
+- **Meadow Mile** (green): wide and gentle, long bends and soft rollers.
+- **Foxglove Trail** (blue): smooth and quicker, berms, small tabletops, one little drop.
+- **Bluebell Run** (red): fast flow with berms, rollers, friendly jumps and two small drops.
+- **Skyline Jump Line** (red jump line): tabletops, step-downs and two gaps joined by big berms.
+- **Pinewood Flow** (black diamond): forest singletrack with roots, two rock gardens, drops and built jumps.
+- **Black Ridge** (double black diamond): an exposed race track with rock steps, blind rolls, stacked drops, off-camber roots and a gap.
 
 ## Controls
 
@@ -42,13 +45,13 @@ Speed in km/h or mph, air help, pumping help, steering help and camera view (cha
 
 ## Garage
 
-Five bikes, each with its own geometry, plus forks, shocks, tyres, accessories and a colour for every part. Click a part of the bike to paint it. Builds are saved in the browser.
+Five bikes, each with its own geometry, plus forks, shocks, tyres, accessories and a colour for every part. Click a part of the bike, or choose it from the list, to paint it; picking a colour returns you to the part. Builds are saved in the browser.
 
 Setup changes how the bike rides. Head angle, wheelbase and trail set how fast it turns in and how steady it is; travel, spring curve and damping come from the fork and shock; tyres change grip by surface. Forks and shocks are modelled on real products, but the numbers are estimates chosen for feel, not manufacturer data.
 
 ## How the physics works
 
-`src/physics/bike.ts` steps a rigid body at 240 Hz on two suspended wheels, with friction-limited tyres and the rider as a separate mass on their legs. Pumping and bunny hops come from that extra mass, not from a scripted boost: a hop is the same leg push as a pump, fired quickly from a full crouch, then the legs fold so the bike comes up. The brake levers stop short of locking a wheel, except the rear lever on its own, which skids. The rider does have balance assistance on the ground and in the air. In a crash the rider becomes a jointed ragdoll and the bike tumbles on its own.
+`src/physics/bike.ts` steps a rigid body at 240 Hz on two suspended wheels, with friction-limited tyres and the rider as a separate mass on their legs. Pumping and bunny hops come from that extra mass, not from a scripted boost: a hop is the same leg push as a pump, fired quickly from a full crouch, then the legs fold so the bike comes up. The brake levers stop short of locking a wheel, except the rear lever on its own, which skids. Tyres have more side grip than real ones, and suspension returns slowly after a jump so the bike does not spring back up. The rider does have balance assistance on the ground and in the air. In a crash the rider becomes a jointed ragdoll and the bike tumbles on its own.
 
 ## Development
 

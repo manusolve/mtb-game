@@ -39,6 +39,35 @@ describe('turning in', () => {
   });
 });
 
+describe('cornering', () => {
+  it.each([
+    [7, 3.5],
+    [10, 9],
+    [14, 11],
+  ])('at %i m/s full stick carves a turn tighter than %f m radius without sliding out', (v, radius) => {
+    const sim = new BikeSim(ground(() => 0));
+    sim.reset(0, 0, 0, 1, v);
+    let heading = 0;
+    let turned = 0;
+    let speed = 0;
+    let n = 0;
+    for (let t = 0; t < 4; t += DT) {
+      sim.step(DT, { ...neutralControls(), steer: 1, pedal: sim.speed < v ? 1 : 0 });
+      const h = Math.atan2(sim.vx, sim.vz);
+      const d = Math.atan2(Math.sin(h - heading), Math.cos(h - heading));
+      heading = h;
+      if (t < 2) continue;
+      turned -= d;
+      speed += sim.speed;
+      n++;
+      expect(Math.abs(sim.whipAngle)).toBeLessThan(0.2);
+    }
+    expect(sim.crashed).toBe(false);
+    expect(speed / n / (turned / 2)).toBeGreaterThan(0);
+    expect(speed / n / (turned / 2)).toBeLessThan(radius);
+  });
+});
+
 describe('riding help', () => {
   it('pumping help carries more speed through rollers than coasting', () => {
     const terrain = ground((z) => (z > 20 ? 0.25 * (1 - Math.cos((2 * Math.PI * (z - 20)) / 9)) : 0));
@@ -57,7 +86,7 @@ describe('riding help', () => {
   });
 
   it('steering help keeps a hands-off rider closer to the trail', () => {
-    const world = new World(LEVELS[0]);
+    const world = new World(LEVELS.find((l) => l.id === 'bluebell')!);
     const run = (help: boolean): number => {
       const sim = new BikeSim(world);
       const p = { x: 0, y: 0, z: 0, tx: 0, tz: 0 };

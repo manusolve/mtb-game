@@ -177,6 +177,44 @@ describe('landing', () => {
     expect(dropOff(id, 4).sim.crashReason).toBe('impact');
   });
 
+  it.each(BIKES.map((b) => b.id))('the %s does not spring back up after landing', (id) => {
+    const sim = new BikeSim(ground((z) => (z < 8 ? 0 : -1.5)), specFor(defaultBuild(id)));
+    sim.reset(0, 0, 0, 1, 8);
+    const p = { x: 0, y: 0, z: 0 };
+    let since = -1;
+    let highest = 0;
+    for (let t = 0; t < 3; t += DT) {
+      ride(sim, DT, {});
+      if (sim.events.some((e) => e.type === 'land')) since = 0;
+      sim.events.length = 0;
+      if (since < 0) continue;
+      since += DT;
+      sim.toWorld(0, 0, 0, p);
+      if (since > 0.25) highest = Math.max(highest, p.y + 1.5 - sim.spec.bb);
+    }
+    expect(since).toBeGreaterThan(0.5);
+    expect(highest).toBeLessThan(0.025);
+  });
+
+  it('measures a jump from where the back wheel left to where it was at touchdown', () => {
+    const sim = new BikeSim(ground((z) => (z < 8 ? 0 : -1)));
+    sim.reset(0, 0, 0, 1, 8);
+    const rear = { x: 0, y: 0, z: 0 };
+    let leftAt = 0;
+    let landed: { distance: number; z: number } | null = null;
+    for (let t = 0; t < 2 && !landed; t += DT) {
+      ride(sim, DT, {});
+      sim.toWorld(0, sim.spec.rearAxle.y, sim.spec.rearAxle.z, rear);
+      if ((sim.rear.grounded || sim.front.grounded) && !sim.events.some((e) => e.type === 'land')) leftAt = rear.z;
+      for (const e of sim.events) if (e.type === 'land') landed = { distance: e.distance, z: rear.z };
+      sim.events.length = 0;
+    }
+    expect(landed).not.toBeNull();
+    expect(Math.abs(landed!.distance - (landed!.z - leftAt))).toBeLessThan(0.1);
+    // Roughly speed times the time to fall a metre.
+    expect(landed!.distance).toBeGreaterThan(2.4);
+  });
+
   it('meets the ground at the angle of the ground, not of the fall', () => {
     expect(Math.abs(dropOff('anvil', 2).pitch)).toBeLessThan(0.2);
     expect(Math.abs(dropOff('anvil', 2, 0.4).pitch + Math.atan(0.4))).toBeLessThan(0.2);
@@ -234,6 +272,21 @@ describe.each(LEVELS.map((l) => [l.name, l] as const))('%s', (_n, level) => {
     // The cautious robot should not be handed gold.
     expect(t).toBeGreaterThan(level.medals[0]);
     expect(t).toBeLessThan(level.medals[2] * 1.1);
+  });
+});
+
+describe('jump line', () => {
+  const world = new World(LEVELS.find((l) => l.id === 'skyline')!);
+  it.each(BIKES.map((b) => b.id))('forgives carrying speed on the %s', (id) => {
+    for (const v of [12, 14]) {
+      const sim = new BikeSim(world, specFor(defaultBuild(id)));
+      const p = { x: 0, y: 0, z: 0, tx: 0, tz: 0 };
+      world.track.pointAt(0, p);
+      sim.reset(p.x, p.z, p.tx, p.tz, 0);
+      const pilot = new Autopilot(world.track, v);
+      for (let t = 0; t < 120 && pilot.s < world.track.length && !sim.crashed; t += DT) sim.step(DT, pilot.update(sim));
+      expect(`${sim.crashReason} at ${pilot.s.toFixed(0)}`).toMatch(/^null/);
+    }
   });
 });
 

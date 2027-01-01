@@ -326,7 +326,7 @@ export class Scenery {
     geo.setAttribute('uv', new THREE.Float32BufferAttribute(uv, 2));
     geo.setIndex(idx);
     geo.computeVertexNormals();
-    const colour = { flow: '#d6402f', black: '#1f55b5', double: '#c22a22' }[this.world.level.grade];
+    const colour = { green: '#2f9e4f', blue: '#2f74d0', red: '#d6402f', jump: '#e07a1f', black: '#1f55b5', double: '#c22a22' }[this.world.level.grade];
     const tex = clothTexture(
       (ctx, w, h) => {
         ctx.fillStyle = '#eceae4';
