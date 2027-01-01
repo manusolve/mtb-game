@@ -87,7 +87,7 @@ export class GameAudio {
     const set = (p: AudioParam, value: number): void => {
       p.setTargetAtTime(value, t, 0.05);
     };
-    set(this.wind.gain, Math.min(0.5, v * v * 0.0011));
+    set(this.wind.gain, Math.min(0.6, v * v * 0.0019));
     const rough = sim.rear.surface?.kind === 'rock' || sim.rear.surface?.kind === 'loose' ? 1.5 : 1;
     set(this.tyre.gain, Math.min(0.55, v * 0.022 * rough) * grounded);
     set(this.tyreFilter.frequency, 180 + v * 55 * rough);

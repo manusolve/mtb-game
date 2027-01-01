@@ -72,7 +72,7 @@ export class RiderModel {
   private limbs: { mesh: THREE.Group; a: number; b: number }[] = [];
   private balls: { mesh: THREE.Mesh; j: number }[] = [];
   private shoes: THREE.Group[] = [];
-  private mats: Record<'jersey' | 'sleeve' | 'pants' | 'helmet' | 'peak' | 'lens' | 'gloves' | 'shoes' | 'dark' | 'shoulder' | 'pad' | 'hips' | 'cam', THREE.MeshPhysicalMaterial>;
+  private mats: Record<'jersey' | 'sleeve' | 'pants' | 'helmet' | 'peak' | 'lens' | 'gloves' | 'shoes' | 'dark' | 'shoulder' | 'pad' | 'hips' | 'cam' | 'skin', THREE.MeshPhysicalMaterial>;
   private extras: Partial<Record<string, THREE.Object3D[]>> = {};
   private m4 = new THREE.Matrix4();
   private x = V(0, 0, 0);
@@ -86,7 +86,7 @@ export class RiderModel {
     this.mats = {
       jersey: M(cloth), sleeve: M(cloth), pants: M(cloth), shoulder: M(cloth), hips: M(cloth),
       helmet: M({ roughness: 0.34, clearcoat: 0.8, clearcoatRoughness: 0.12 }), peak: M({ roughness: 0.34, clearcoat: 0.8 }),
-      lens: M({ roughness: 0.06, metalness: 0.7 }), gloves: M({ roughness: 0.85 }), shoes: M({ roughness: 0.75 }), dark: M({ color: 0x121315, roughness: 0.8 }), pad: M({ roughness: 0.5 }), cam: M({ roughness: 0.4 }),
+      lens: M({ roughness: 0.06, metalness: 0.7 }), gloves: M({ roughness: 0.85 }), shoes: M({ roughness: 0.75 }), dark: M({ color: 0x121315, roughness: 0.8 }), pad: M({ roughness: 0.5 }), cam: M({ roughness: 0.4 }), skin: M({ color: 0xb9805f, roughness: 0.65 }),
     };
     this.buildBody();
     this.buildHead();
@@ -169,18 +169,23 @@ export class RiderModel {
     const m = this.mats;
     this.group.add(this.torso);
     // Local frame: +Y spine, +Z chest, +X rider's left; origin mid-spine.
-    const t = loft([[0, 0.132, 0.112, -0.01], [0.12, 0.158, 0.122, -0.012], [0.4, 0.143, 0.104], [0.72, 0.185, 0.126, -0.016], [0.9, 0.17, 0.098, -0.006], [1, 0.072, 0.062, 0.012]], 26);
-    t.scale(1, 0.56, 1);
+    // Waist, ribs, a broad upper back and sloping shoulders.
+    const t = loft([[0, 0.14, 0.112, -0.008], [0.14, 0.145, 0.11, -0.006], [0.32, 0.138, 0.102], [0.56, 0.17, 0.122, -0.008], [0.74, 0.2, 0.132, -0.02], [0.87, 0.205, 0.116, -0.018], [0.95, 0.15, 0.09, -0.008], [1, 0.07, 0.062, 0.012]], 28);
+    t.scale(1, 0.6, 1);
     this.mesh(t, m.jersey, this.torso);
-    const neck = this.mesh(sweep([V(0, 0.25, 0.0), V(0, 0.36, 0.035)], [[0, 0.058, 0.058], [1, 0.054, 0.056]], 14, 4), m.dark, this.torso);
+    const neck = this.mesh(sweep([V(0, 0.26, -0.004), V(0, 0.38, 0.032)], [[0, 0.064, 0.062], [1, 0.05, 0.052]], 14, 4), m.dark, this.torso);
     neck.name = 'neck';
-    const hips = new THREE.SphereGeometry(0.128, 20, 14);
-    hips.scale(1.26, 0.95, 1);
-    hips.translate(0, -0.25, -0.008);
+    const hips = new THREE.SphereGeometry(0.128, 22, 16);
+    hips.scale(1.18, 0.9, 0.92);
+    hips.translate(0, -0.27, -0.008);
     this.mesh(hips, m.hips, this.torso);
+    const belt = new THREE.CylinderGeometry(0.143, 0.146, 0.035, 28, 1, true);
+    belt.scale(1, 1, 0.78);
+    belt.translate(0, -0.235, -0.007);
+    this.mesh(belt, m.dark, this.torso);
     const brace = merge([
-      sweep([V(-0.13, 0.27, 0.0), V(-0.11, 0.285, 0.09), V(0, 0.262, 0.125), V(0.11, 0.285, 0.09), V(0.13, 0.27, 0), V(0.1, 0.29, -0.09), V(0, 0.28, -0.125), V(-0.1, 0.29, -0.09), V(-0.13, 0.27, 0)], [[0, 0.02, 0.026], [1, 0.02, 0.026]], 10, 44),
-      box(0.07, 0.13, 0.014, 0, 0.19, -0.135, 0.12),
+      sweep([V(-0.13, 0.28, 0.0), V(-0.11, 0.295, 0.09), V(0, 0.272, 0.125), V(0.11, 0.295, 0.09), V(0.13, 0.28, 0), V(0.1, 0.3, -0.09), V(0, 0.29, -0.125), V(-0.1, 0.3, -0.09), V(-0.13, 0.28, 0)], [[0, 0.02, 0.026], [1, 0.02, 0.026]], 10, 44),
+      box(0.07, 0.13, 0.014, 0, 0.2, -0.145, 0.12),
     ]);
     this.extras.neck = [this.mesh(brace, m.pad, this.torso)];
 
@@ -191,20 +196,26 @@ export class RiderModel {
       this.limbs.push({ mesh: o, a, b });
       return o;
     };
-    const thigh = loft([[0, 0.094, 0.1], [0.25, 0.097, 0.1], [0.85, 0.068, 0.071], [1, 0.062, 0.068]], 18);
-    const shin = loft([[0, 0.062, 0.069], [0.3, 0.063, 0.074, -0.012], [0.8, 0.047, 0.05], [1, 0.043, 0.048]], 18);
-    const upper = loft([[0, 0.064, 0.064], [0.35, 0.061, 0.061], [1, 0.049, 0.05]], 16);
-    const fore = loft([[0, 0.05, 0.051], [0.3, 0.05, 0.05], [1, 0.034, 0.036]], 16);
+    // Baggy shorts to just past the knee, then bare calf and a tall sock: the break keeps the leg
+    // from reading as one long tube. Local +Z of a hanging limb points backwards.
+    const thigh = loft([[0, 0.1, 0.106], [0.3, 0.095, 0.1], [0.75, 0.076, 0.08], [1, 0.073, 0.076]], 20);
+    const calf = loft([[0, 0.055, 0.058], [0.24, 0.062, 0.072, 0.012], [0.55, 0.051, 0.056, 0.006], [1, 0.036, 0.04]], 18);
+    const sock = loft([[0, 0.058, 0.066, 0.01], [0.4, 0.049, 0.053, 0.004], [1, 0.039, 0.043]], 18);
+    sock.scale(1.035, 0.62, 1.035);
+    sock.translate(0, 0.19, 0);
+    const upper = loft([[0, 0.068, 0.068], [0.35, 0.062, 0.064], [1, 0.047, 0.048]], 16);
+    const fore = loft([[0, 0.05, 0.051], [0.3, 0.049, 0.049], [0.82, 0.032, 0.034], [1, 0.029, 0.031]], 16);
     this.extras.knees = [];
     for (const [th, kn, fo, sh, el, ha] of [
       [J.thL, J.knL, J.foL, J.shL, J.elL, J.haL],
       [J.thR, J.knR, J.foR, J.shR, J.elR, J.haR],
     ]) {
       seg(th, kn, thigh, m.pants);
-      const s = seg(kn, fo, shin, m.pants);
-      const cap = loft([[0, 0.058, 0.05, 0.03], [0.2, 0.056, 0.052, 0.036], [0.7, 0.042, 0.036, 0.026], [1, 0.03, 0.026, 0.024]], 14);
-      cap.scale(1, 0.62, 1);
-      cap.translate(0, -0.2, 0);
+      const s = seg(kn, fo, calf, m.skin);
+      this.mesh(sock, m.dark, s);
+      const cap = loft([[0, 0.062, 0.062, -0.012], [0.25, 0.066, 0.068, -0.016], [0.75, 0.054, 0.058, -0.008], [1, 0.046, 0.05]], 16);
+      cap.scale(1.04, 0.36, 1.04);
+      cap.translate(0, -0.3, 0);
       this.extras.knees.push(this.mesh(cap, m.pad, s));
       seg(sh, el, upper, m.sleeve);
       seg(el, ha, fore, m.sleeve);
@@ -214,8 +225,8 @@ export class RiderModel {
       this.balls.push({ mesh: b, j });
     };
     for (const [j, r, mat] of [
-      [J.thL, 0.096, m.hips], [J.thR, 0.096, m.hips], [J.knL, 0.068, m.hips], [J.knR, 0.068, m.hips],
-      [J.shL, 0.071, m.shoulder], [J.shR, 0.071, m.shoulder], [J.elL, 0.0505, m.shoulder], [J.elR, 0.0505, m.shoulder],
+      [J.thL, 0.098, m.hips], [J.thR, 0.098, m.hips], [J.knL, 0.07, m.hips], [J.knR, 0.07, m.hips],
+      [J.shL, 0.078, m.shoulder], [J.shR, 0.078, m.shoulder], [J.elL, 0.05, m.shoulder], [J.elR, 0.05, m.shoulder],
     ] as const) ball(j, r, mat);
 
     // Hands wrapped round the bar: palm, four curled fingers and a thumb.
@@ -248,6 +259,7 @@ export class RiderModel {
   private buildHead(): void {
     const m = this.mats;
     const h = this.head;
+    h.scale.setScalar(0.94);
     this.group.add(h);
     // Origin at the centre of the skull; +Z is where the rider looks.
     const shell = new THREE.SphereGeometry(0.14, 40, 28);
@@ -302,7 +314,7 @@ export class RiderModel {
     const crouch = Math.min(1, Math.max(0, -sim.s / 0.3));
     this.apply();
     // Eyes stay up the trail and level whatever the body is doing.
-    this.head.rotation.set(0.06 + 0.1 * crouch, sim.steer * 0.6, sim.leanAngle * 0.4);
+    this.head.rotation.set(0.06 + 0.1 * crouch, sim.barAngle * 0.45, sim.leanAngle * 0.4);
     const bar = this.y.set(0, 0, 0);
     for (const [i, j] of [
       [0, J.haL],
@@ -310,7 +322,7 @@ export class RiderModel {
     ]) {
       const h = this.balls[8 + i].mesh;
       bar.copy(this.joints[j]);
-      h.rotation.set(-0.35, sim.steer + (i ? -0.26 : 0.26), 0);
+      h.rotation.set(-0.35, sim.barAngle + (i ? -0.26 : 0.26), 0);
     }
     for (let i = 0; i < 2; i++) {
       const f = this.joints[J.foL + i];

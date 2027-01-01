@@ -64,11 +64,16 @@ const LEG = 1100;
 const K_BUMP = 250000;
 export const S_MIN = -0.3;
 export const S_MAX = 0.1;
-const CD_A = 0.5;
+const CD_A = 0.42;
 const RHO = 1.2;
 const MAX_LEAN = (54 * Math.PI) / 180;
 /** Share of the tyres' grip a rider will lean on, leaving some for bumps and braking. */
 const LEAN_GRIP = 0.86;
+/** Most side force (in multiples of tyre grip) the lean may use to turn about the tyre contacts. */
+const PIVOT_CAP = 6;
+/** Bar angle (rad) shown for full stick: slow, and at speed. */
+const BAR_SLOW = 0.48;
+const BAR_FAST = 0.3;
 const N_SAMPLES = 9;
 const SAMPLE_STEP = (17.5 * Math.PI) / 180;
 const SAMPLE_COS: number[] = [];
@@ -173,6 +178,12 @@ export class BikeSim {
   shift = 0;
   /** Steering angle at the bars (rad, + = left). */
   steer = 0;
+  /** Bar angle as shown: what the rider's hands are doing, which at speed is far more than `steer`. */
+  barAngle = 0;
+  /** 0..1 how far into an out-of-the-saddle sprint the rider is. */
+  sprint = 0;
+  /** Extra help staying composed in the air and on landing. */
+  airHelp = false;
   crank = 0;
   spec!: BikeSpec;
   rear!: Wheel;
@@ -313,6 +324,7 @@ export class BikeSim {
     this.vz = Fz * speed;
     this.wx = this.wy = this.wz = 0;
     this.s = this.sd = this.sCmd = this.shift = this.steer = this.steerIn = 0;
+    this.barAngle = this.sprint = 0;
     this.hopT = -1;
     this.sinceCrouch = 1;
     this.feelBank = 0;
@@ -491,19 +503,24 @@ export class BikeSim {
     }
     steerTarget = clamp(steerTarget, -0.72, 0.72);
     this.steer += (steerTarget - this.steer) * (1 - Math.exp((-dt * this.agility) / 0.03));
+    const barReach = BAR_SLOW + (BAR_FAST - BAR_SLOW) * smoothstep(3, 14, vf);
+    const barTarget = clamp(this.steer - this.steerIn * barReach, -0.72, 0.72);
+    this.barAngle += (barTarget - this.barAngle) * (1 - Math.exp(-dt / 0.035));
 
     // Drivetrain and brakes.
     const pedal = clamp(c.pedal, 0, 1);
     const pitchUp = Math.asin(clamp(fy, -1, 1));
     let drive = 0;
     if (pedal > 0.02) {
-      drive = Math.min((850 * pedal) / Math.max(vf, 0.5), 380 * pedal);
-      drive *= 1 - smoothstep(13, 16.5, vf);
+      drive = Math.min((1300 * pedal) / Math.max(vf, 0.5), 500 * pedal);
+      drive *= 1 - smoothstep(15, 19, vf);
       // Ease off as the front wheel lifts rather than looping out.
       drive *= 0.15 + 0.85 * smoothstep(0, 110, this.front.load);
     }
     this.pedalling = pedal > 0.02 && this.rear.grounded;
-    if (pedal > 0.02) this.crank += dt * clamp((vf / this.rear.r) * 0.42, 4, 12.5);
+    const sprinting = pedal > 0.3 && this.rear.grounded && vf < 17;
+    this.sprint += ((sprinting ? pedal : 0) - this.sprint) * (1 - Math.exp(-dt / 0.18));
+    if (pedal > 0.02) this.crank += dt * clamp((vf / this.rear.r) * 0.55, 8, 14);
     // Fingers feel the tyres: each lever stops short of locking its wheel and only spends grip that
     // cornering has left over. Only the rear lever pulled all the way, on purpose, skids.
     const cornering = Math.min(1, Math.tan(Math.min(1.2, Math.abs(lean - this.feelBank))) / this.feelMu);
@@ -569,9 +586,18 @@ export class BikeSim {
     // On the ground: balance (stands in for counter-steering and hip movement).
     // Positive rotation about the forward axis tips the bike to the right, i.e. reduces lean.
     const ag = this.agility;
-    let tRoll = -clamp(8200 * ag * (leanTarget - lean) + 1150 * Math.sqrt(ag) * wRoll, -2100 * ag, 2100 * ag) * load;
+    let tRoll = -clamp(5000 * ag * (leanTarget - lean) + 750 * Math.sqrt(ag) * wRoll, -600 * ag, 600 * ag) * load;
     let tYaw = flick * 280 * load;
     let tPitch = leanIn * 260 * load;
+    // Lean about the tyres, not the rider's middle: rolling about the centre of mass alone would
+    // swing both tyres outwards. The body moves inwards instead, by no more than grip allows.
+    if (tRoll !== 0 && vf > 1) {
+      const height = this.spec.bb + comY;
+      const cap = PIVOT_CAP * this.feelMu * totalN;
+      const side = clamp((this.M * height * tRoll) / this.iRoll, -cap, cap) * smoothstep(1, 3, vf);
+      this.Fx -= lx * side;
+      this.Fz -= lz * side;
+    }
     // Hopping: hips go back and the bars come up first, so the front leads and the rear follows.
     if (hop > 0 && this.hopT < 0.16 && this.rear.grounded) tPitch -= 330 * hop * load;
 
@@ -601,18 +627,20 @@ export class BikeSim {
       tYaw -= clamp(1500 * loose + (loose !== 0 ? 90 * wYaw : 0), -260, 260) * load * (1 - Math.min(1, Math.abs(flick) * 2));
     }
     if (air > 0.01) {
+      // Air help: firmer hands and hips, and less of the rider's own pitch input.
+      const help = this.airHelp ? 1.8 : 1;
       const whipTarget = flick * 1.25;
-      tYaw += (clamp(640 * (whipTarget - whip), -240, 240) - clamp(112 * wYaw, -360, 360)) * air * (vh > 1.5 ? 1 : 0);
-      const rollTarget = -0.45 * flick - 0.3 * this.steerIn;
+      tYaw += (clamp(640 * help * (whipTarget - whip), -240 * help, 240 * help) - clamp(112 * wYaw, -360, 360)) * air * (vh > 1.5 ? 1 : 0);
+      const rollTarget = this.airHelp ? -0.45 * flick - 0.1 * this.steerIn : -0.45 * flick - 0.3 * this.steerIn;
       // Steadying a roll is stronger than starting one, or a wheel leaving the ground mid-lean would tip the bike over.
-      tRoll -= (clamp(470 * (rollTarget - lean), -130, 130) + clamp(135 * wRoll, -420, 420)) * air;
+      tRoll -= (clamp(470 * help * (rollTarget - lean), -130 * help, 130 * help) + clamp(135 * wRoll, -420, 420)) * air;
       const arc = vh > 1.5 ? Math.atan2(this.vy, vh) : pitchUp;
       // Follow the arc at first, then match the ground being landed on, rear wheel a touch early.
       this.spotLanding(dt);
       const ready = this.landIn < 0.6 ? 1 - smoothstep(0.2, 0.6, this.landIn) : 0;
       const level = clamp(arc * 0.85, -0.75, 0.6) * (1 - ready) + clamp(this.landPitch + 0.05, -0.85, 0.5) * ready;
-      const pitchTarget = level - leanIn * 0.5;
-      tPitch -= (clamp(750 * (pitchTarget - pitchUp), -220, 220) + clamp(240 * wPitch, -600, 600)) * air;
+      const pitchTarget = level - leanIn * (this.airHelp ? 0.25 : 0.5);
+      tPitch -= (clamp(750 * help * (pitchTarget - pitchUp), -220 * help, 220 * help) + clamp(240 * wPitch, -600, 600)) * air;
       if (Math.abs(whip) > this.maxWhip) this.maxWhip = Math.abs(whip);
     }
     this.Tx += lx * tPitch + ux * tYaw + fx * tRoll;
@@ -1038,7 +1066,7 @@ export class BikeSim {
     // Sustained overload: the hit goes into the rider. Bent legs take a good deal more than legs
     // that have already folded as far as they go.
     const left = smoothstep(S_MIN, S_MIN + 0.18, this.s);
-    if (totalN > (10.5 + 9 * left) * this.M * G) this.overload += dt;
+    if (totalN > (10.5 + 9 * left) * (this.airHelp ? 1.3 : 1) * this.M * G) this.overload += dt;
     else this.overload = 0;
     if (this.overload > 0.012) {
       this.crash('impact');
@@ -1218,6 +1246,8 @@ export class BikeSim {
       w.grounded = false;
     }
     this.steer += (0.5 * Math.sign(this.ly || 1) - this.steer) * (1 - Math.exp(-dt * 2.5));
+    this.barAngle = this.steer;
+    this.sprint = 0;
     this.speed = Math.hypot(this.vx, this.vy, this.vz);
     this.gForce = 0;
     this.loadFactor = 0;

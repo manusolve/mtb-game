@@ -838,7 +838,7 @@ export class BikeModel {
   // --- Animation ------------------------------------------------------------------------
 
   poseFrom(sim: BikeSim, crank: number): void {
-    this.pose({ rearX: sim.rear.x, frontX: sim.front.x, rearAngle: sim.rear.angle, frontAngle: sim.front.angle, steer: sim.steer, crank });
+    this.pose({ rearX: sim.rear.x, frontX: sim.front.x, rearAngle: sim.rear.angle, frontAngle: sim.front.angle, steer: sim.barAngle, crank });
   }
 
   pose(s: BikePose): void {

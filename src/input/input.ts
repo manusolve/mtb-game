@@ -1,6 +1,6 @@
 import { type Controls, neutralControls } from '../physics/bike';
 
-export type Action = 'pause' | 'reset' | 'restart' | 'camera' | 'mute' | 'confirm' | 'back' | 'up' | 'down' | 'left' | 'right' | 'tabPrev' | 'tabNext';
+export type Action = 'pause' | 'reset' | 'restart' | 'camera' | 'mute' | 'confirm' | 'back' | 'up' | 'down' | 'left' | 'right' | 'tabPrev' | 'tabNext' | 'subPrev' | 'subNext';
 
 const KEY_ACTIONS: Record<string, Action> = {
   Escape: 'pause',
@@ -16,22 +16,26 @@ const KEY_ACTIONS: Record<string, Action> = {
   ArrowRight: 'right',
   KeyQ: 'tabPrev',
   KeyE: 'tabNext',
+  KeyZ: 'subPrev',
+  KeyX: 'subNext',
   KeyW: 'up',
   KeyS: 'down',
   KeyA: 'left',
   KeyD: 'right',
 };
 
-// Standard gamepad mapping button indices.
+// Standard gamepad mapping button indices. B is both "back" in menus and "get back on" when riding.
 const PAD_ACTIONS: [number, Action][] = [
   [9, 'pause'],
-  [3, 'reset'],
+  [1, 'reset'],
+  [3, 'camera'],
   [8, 'restart'],
-  [12, 'camera'],
   [0, 'confirm'],
   [1, 'back'],
   [4, 'tabPrev'],
   [5, 'tabNext'],
+  [6, 'subPrev'],
+  [7, 'subNext'],
   [12, 'up'],
   [13, 'down'],
   [14, 'left'],
@@ -130,7 +134,7 @@ export class Input {
     this.kSteer = approach(this.kSteer, steerT, steerT === 0 || steerT * this.kSteer < 0 ? 12 : 6.5, dt);
     this.kPedal = approach(this.kPedal, down('KeyW', 'ArrowUp') ? 1 : 0, 6, dt);
     this.kBrake = approach(this.kBrake, down('KeyS', 'ArrowDown') ? 1 : 0, down('KeyS', 'ArrowDown') ? 3.5 : 10, dt);
-    this.kFlick = approach(this.kFlick, (down('KeyE', 'KeyL') ? 1 : 0) - (down('KeyQ', 'KeyJ') ? 1 : 0), 9, dt);
+    this.kFlick = approach(this.kFlick, (down('KeyQ', 'KeyJ') ? 1 : 0) - (down('KeyE', 'KeyL') ? 1 : 0), 9, dt);
     this.kLean = approach(this.kLean, (down('KeyI') ? 1 : 0) - (down('KeyK') ? 1 : 0), 7, dt);
     let steer = this.kSteer;
     let pedal = this.kPedal;
@@ -155,9 +159,10 @@ export class Input {
       const active = lx !== 0 || ly !== 0 || rx !== 0 || ry !== 0 || p.buttons.some((x) => x.pressed);
       if (active) this.device = 'gamepad';
       if (this.device === 'gamepad') {
-        steer = Math.sign(lx) * Math.abs(lx) ** 1.2;
+        steer = lx;
         lean = -ly;
-        flick = rx;
+        // The stick points the bike: push right and the back end goes left.
+        flick = -rx;
         pumpAxis = -ry;
         pedal = b(7);
         const lt = b(6);
@@ -165,12 +170,11 @@ export class Input {
         brakeR = Math.max(lt * 0.75, b(2), b(4));
         crouch = b(0) > 0.5;
       }
-      for (const [i, a] of PAD_ACTIONS) {
-        const now = (p.buttons[i]?.pressed ?? false) as boolean;
-        const key = i * 16 + PAD_ACTIONS.findIndex((x) => x[1] === a);
-        if (now && !this.padPrev[key]) this.actions.add(a);
-        this.padPrev[key] = now;
-      }
+      PAD_ACTIONS.forEach(([i, a], k) => {
+        const now = p.buttons[i]?.pressed ?? false;
+        if (now && !this.padPrev[k]) this.actions.add(a);
+        this.padPrev[k] = now;
+      });
       // Left stick doubles as menu navigation.
       const sx = Math.abs(p.axes[0]) > 0.6 ? Math.sign(p.axes[0]) : 0;
       const sy = Math.abs(p.axes[1]) > 0.6 ? Math.sign(p.axes[1]) : 0;

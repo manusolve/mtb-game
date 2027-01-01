@@ -3,7 +3,10 @@ import type { Action, Input } from '../input/input';
 import type { LevelDef } from '../world/levels';
 import { $, el } from './dom';
 import type { GaragePanel } from './garagePanel';
+import { drawGlyphs, glyph, prompts } from './glyphs';
+import { padDiagram } from './padDiagram';
 import { formatDelta, formatTime, loadRecord, medalFor } from './records';
+import { type Settings, VIEWS, saveSettings, speedIn } from './settings';
 
 export interface FinishData {
   level: LevelDef;
@@ -15,41 +18,88 @@ export interface FinishData {
   bestSplits: number[];
 }
 
+export interface PauseData {
+  level: LevelDef;
+  time: number;
+  speed: number;
+  crashes: number;
+  /** 0..1 of the trail covered. */
+  progress: number;
+}
+
 type Screen = 'loading' | 'menu' | 'pause' | 'finish' | 'none';
-export type Page = 'ride' | 'garage' | 'controls';
-const PAGES: Page[] = ['ride', 'garage', 'controls'];
+export type Page = 'ride' | 'garage' | 'controls' | 'settings';
+const PAGES: Page[] = ['ride', 'garage', 'controls', 'settings'];
+
+const SETTINGS: { title: string; blurb: string; value: (s: Settings) => string; next: (s: Settings) => void }[] = [
+  { title: 'Speed units', blurb: 'Jump lengths are always in feet.', value: (s) => (s.units === 'mph' ? 'mph' : 'km/h'), next: (s) => (s.units = s.units === 'mph' ? 'kmh' : 'mph') },
+  { title: 'Air help', blurb: 'Steadies the bike in the air and softens hard landings.', value: (s) => (s.airHelp ? 'On' : 'Off'), next: (s) => (s.airHelp = !s.airHelp) },
+  { title: 'Pumping help', blurb: 'Pumps rollers for you when you are not using the stick.', value: (s) => (s.pumpHelp ? 'On' : 'Off'), next: (s) => (s.pumpHelp = !s.pumpHelp) },
+  { title: 'Steering help', blurb: 'A gentle nudge towards the trail. You still steer.', value: (s) => (s.steerHelp ? 'On' : 'Off'), next: (s) => (s.steerHelp = !s.steerHelp) },
+  { title: 'Camera view', blurb: 'Press Y while riding to change it.', value: (s) => VIEWS[s.view], next: (s) => (s.view = (s.view + 1) % VIEWS.length) },
+];
 
 export class Ui {
   private screen: Screen = 'loading';
   page: Page = 'ride';
   private level = 0;
   private toastTimer = 0;
-  private device = '';
   private focused: HTMLElement | null = null;
   private trails: { button: HTMLButtonElement; meta: HTMLElement; info: string }[] = [];
   private time = $('hud-time');
   private speed = $('hud-speed');
   private toastEl = $('hud-toast');
+  private settingValues: { el: HTMLElement; read: () => string }[] = [];
 
   onLevelFocus: (index: number) => void = () => undefined;
   onLevelStart: (index: number) => void = () => undefined;
   onPage: (p: Page) => void = () => undefined;
   onAction: (act: 'resume' | 'restart' | 'menu' | 'next') => void = () => undefined;
   onNavigate: () => void = () => undefined;
+  onSettings: () => void = () => undefined;
 
   constructor(
     private levels: LevelDef[],
     private garage: GaragePanel,
+    private settings: Settings,
   ) {
+    drawGlyphs();
+    $('pad-host').innerHTML = padDiagram();
+    this.buildSettings($('settings-grid'));
+    this.buildSettings($('pause-settings'));
+    prompts($('hud-prompts'), [[['b'], 'Get back on'], [['y'], 'View'], [['menu'], 'Pause']]);
+    prompts($('pause-prompts'), [[['ls'], 'Move'], [['a'], 'Choose'], [['b'], 'Resume'], [['view'], 'Restart']]);
+    prompts($('fin-prompts'), [[['ls'], 'Move'], [['a'], 'Choose'], [['menu'], 'Leave trail']]);
     document.querySelectorAll<HTMLButtonElement>('.card button').forEach((b) => b.addEventListener('click', () => this.onAction(b.dataset.act as 'resume')));
     document.querySelectorAll<HTMLButtonElement>('#top nav button').forEach((b) => b.addEventListener('click', () => this.openPage(b.dataset.page as Page)));
     $('go').addEventListener('click', () => this.onLevelStart(this.level));
     $('to-garage').addEventListener('click', () => this.openPage('garage'));
-    // The mouse takes over from the keyboard focus ring.
+    // The mouse takes over from the controller focus ring.
     document.addEventListener('pointermove', (e) => {
       if (e.movementX || e.movementY) this.setFocus(this.screen === 'pause' || this.screen === 'finish' ? ((e.target as HTMLElement).closest?.('.card button') as HTMLElement | null) : null);
     });
-    this.setDevice('keyboard');
+    this.refreshSettings();
+  }
+
+  private buildSettings(host: HTMLElement): void {
+    for (const s of SETTINGS) {
+      const b = el('button', '');
+      const value = el('span', 'v');
+      b.append(el('span', 't', s.title), value, el('span', 'b', s.blurb));
+      b.addEventListener('click', () => {
+        s.next(this.settings);
+        saveSettings(this.settings);
+        this.refreshSettings();
+        this.onSettings();
+      });
+      host.append(b);
+      this.settingValues.push({ el: value, read: () => s.value(this.settings) });
+    }
+  }
+
+  refreshSettings(): void {
+    for (const v of this.settingValues) v.el.textContent = v.read();
+    $('hud-unit').textContent = this.settings.units === 'mph' ? 'mph' : 'km/h';
   }
 
   buildMenu(info: { length: number; drop: number }[]): void {
@@ -57,14 +107,12 @@ export class Ui {
     host.innerHTML = '';
     this.trails = this.levels.map((lv, i) => {
       const button = el('button', 'trail');
-      const name = el('span', 'name');
-      name.append(el('span', `grade${lv.grade === 'double' ? ' double' : ''}`), lv.name);
       const meta = el('div', 'meta');
-      button.append(name, meta);
+      button.append(el('span', `grade ${lv.grade}`), el('span', 'name', lv.name), meta);
       button.addEventListener('click', () => this.setLevel(i));
       button.addEventListener('dblclick', () => this.onLevelStart(i));
       host.append(button);
-      return { button, meta, info: `${Math.round(info[i].length)} m long, ${Math.round(info[i].drop)} m down` };
+      return { button, meta, info: `${lv.difficulty}. ${Math.round(info[i].length)} m long, ${Math.round(info[i].drop)} m down` };
     });
   }
 
@@ -79,27 +127,40 @@ export class Ui {
     this.page = p;
     for (const x of PAGES) $(`page-${x}`).classList.toggle('hidden', x !== p);
     document.querySelectorAll<HTMLButtonElement>('#top nav button').forEach((b) => b.classList.toggle('on', b.dataset.page === p));
-    $('menu').classList.toggle('garage', p === 'garage');
-    $('menu').classList.toggle('controls', p === 'controls');
+    for (const x of ['garage', 'controls', 'settings']) $('menu').classList.toggle(x, p === x);
     $('spec').classList.toggle('hidden', p !== 'garage');
     this.setFocus(null);
     if (p === 'garage') this.garage.open(this.garage.tab);
     if (p === 'ride') $('to-garage').textContent = `On the ${bikeById(this.garage.build.bike).name}. Change bike`;
+    this.focusFirst();
+    const pages: [['lb', 'rb'], string] = [['lb', 'rb'], 'Page'];
+    const move: [['ls'], string] = [['ls'], 'Move'];
+    const back: [['b'], string] = [['b'], 'Back'];
+    prompts(
+      $('menu-prompts'),
+      p === 'ride'
+        ? [pages, [['ls'], 'Pick trail'], [['a'], 'Start']]
+        : p === 'garage'
+          ? [pages, [['lt', 'rt'], 'Section'], move, [['a'], 'Choose'], [['rs'], 'Turn bike'], back]
+          : p === 'settings'
+            ? [pages, move, [['a'], 'Change'], back]
+            : [pages, back],
+    );
     this.onPage(p);
   }
 
-  setDevice(device: 'keyboard' | 'gamepad'): void {
-    if (device === this.device) return;
-    this.device = device;
-    const pad = device === 'gamepad';
-    // Both are always shown; the one in use is marked.
-    $('controls-pad').classList.toggle('on', pad);
-    $('controls-keys').classList.toggle('on', !pad);
+  /** So that A does something straight away on pages full of choices. */
+  private focusFirst(): void {
+    if (this.page === 'garage') this.setFocus($('garage-body').querySelector('button'));
+    else if (this.page === 'settings') this.setFocus($('settings-grid').querySelector('button'));
   }
 
   private show(screen: Screen): void {
     this.screen = screen;
     for (const s of ['loading', 'menu', 'pause', 'finish']) $(s).classList.toggle('hidden', s !== screen);
+    // Full-page screens stand on their own; the riding readouts would show through them.
+    $('hud').style.visibility = screen === 'none' ? '' : 'hidden';
+    $('countdown').style.visibility = screen === 'none' ? '' : 'hidden';
   }
 
   setLoadingText(t: string): void {
@@ -134,13 +195,24 @@ export class Ui {
   /** Riding readouts give way to one line of help while the crash plays out. */
   crash(on: boolean): void {
     $('hud').classList.toggle('crashed', on);
-    const c = $('hud-crash');
-    c.classList.toggle('hidden', !on);
-    c.textContent = this.device === 'gamepad' ? 'Y to get back on' : 'R to get back on';
+    $('hud-crash').classList.toggle('hidden', !on);
   }
 
-  showPause(): void {
+  showPause(d: PauseData): void {
     this.show('pause');
+    $('pause-trail').textContent = d.level.name;
+    $('pause-stats').replaceChildren(
+      ...[
+        ['Time', formatTime(d.time)],
+        ['Trail done', `${Math.round(Math.max(0, Math.min(1, d.progress)) * 100)}%`],
+        ['Top speed', `${speedIn(this.settings.units, d.speed)} ${this.settings.units === 'mph' ? 'mph' : 'km/h'}`],
+        ['Crashes', String(d.crashes)],
+      ].map(([label, value]) => {
+        const box = el('div', '', value);
+        box.prepend(el('small', '', label));
+        return box;
+      }),
+    );
     this.setFocus(this.reachable()[0] ?? null);
   }
 
@@ -158,7 +230,8 @@ export class Ui {
     const next = medal === 'gold' ? '' : ` ${['Gold', 'Silver', 'Bronze'][nextIdx]} is ${formatTime(d.level.medals[nextIdx])}.`;
     $('fin-medal').textContent = `${medal ? `${medal[0].toUpperCase()}${medal.slice(1)} medal.` : 'No medal this time.'}${next}`;
     const vs = d.previousBest === null ? 'First time down.' : isBest ? `Your best by ${(d.previousBest - d.time).toFixed(2)} s.` : `${(d.time - d.previousBest).toFixed(2)} s off your best.`;
-    $('fin-detail').textContent = `${vs} Top speed ${Math.round(d.topSpeed * 3.6)} km/h, ${d.crashes === 0 ? 'no crashes' : d.crashes === 1 ? 'one crash' : `${d.crashes} crashes`}.`;
+    const unit = this.settings.units === 'mph' ? 'mph' : 'km/h';
+    $('fin-detail').textContent = `${vs} Top speed ${speedIn(this.settings.units, d.topSpeed)} ${unit}, ${d.crashes === 0 ? 'no crashes' : d.crashes === 1 ? 'one crash' : `${d.crashes} crashes`}.`;
     const table = $('fin-splits');
     table.innerHTML = '';
     d.splits.forEach((t, i) => {
@@ -174,7 +247,7 @@ export class Ui {
     this.setFocus(this.reachable()[0] ?? null);
   }
 
-  // --- Keyboard and gamepad navigation ------------------------------------------------------
+  // --- Gamepad and keyboard navigation ------------------------------------------------------
 
   private setFocus(e: HTMLElement | null): void {
     if (this.focused === e) return;
@@ -196,9 +269,10 @@ export class Ui {
     const list = this.reachable();
     const from = this.focused && list.includes(this.focused) ? this.focused : null;
     if (!from) {
-      const first = this.page === 'ride' && this.screen === 'menu' ? this.trails[this.level].button : (list.find((b) => b.closest('#garage-body')) ?? list[0]);
-      this.setFocus(first);
-      if (!(this.page === 'ride' && this.screen === 'menu')) return;
+      const riding = this.page === 'ride' && this.screen === 'menu';
+      const first = riding ? this.trails[this.level].button : (list.find((b) => b.closest('#garage-body, #settings-grid')) ?? list[0]);
+      this.setFocus(first ?? null);
+      if (!riding) return;
     }
     const a = this.focused!.getBoundingClientRect();
     const ax = a.left + a.width / 2;
@@ -228,7 +302,6 @@ export class Ui {
   }
 
   navigate(input: Input): void {
-    this.setDevice(input.device);
     const typing = document.activeElement instanceof HTMLInputElement && document.activeElement.type !== 'color';
     for (const d of ['up', 'down', 'left', 'right'] as const) {
       if (input.take(d) && !typing) {
@@ -237,12 +310,17 @@ export class Ui {
       }
     }
     const confirm = input.take('confirm');
+    const turn = (input.take('tabNext') ? 1 : 0) - (input.take('tabPrev') ? 1 : 0);
+    const sub = (input.take('subNext') ? 1 : 0) - (input.take('subPrev') ? 1 : 0);
     if (this.screen === 'menu') {
-      const turn = (input.take('tabNext') ? 1 : 0) - (input.take('tabPrev') ? 1 : 0);
       if (turn && !typing) {
-        if (this.page === 'garage') this.garage.cycle(turn);
-        else this.openPage(PAGES[(PAGES.indexOf(this.page) + turn + PAGES.length) % PAGES.length]);
+        this.openPage(PAGES[(PAGES.indexOf(this.page) + turn + PAGES.length) % PAGES.length]);
+        this.onNavigate();
+      }
+      if (sub && !typing && this.page === 'garage') {
         this.setFocus(null);
+        this.garage.cycle(sub);
+        this.focusFirst();
         this.onNavigate();
       }
       if ((input.take('back') || input.take('pause')) && this.page !== 'ride') this.openPage('ride');
@@ -281,6 +359,12 @@ export class Ui {
     this.toastTimer = seconds;
   }
 
+  /** Names the camera view just chosen. */
+  view(name: string): void {
+    this.toast(`${name} view`, '', 1);
+    this.toastEl.prepend(glyph('y'), ' ');
+  }
+
   split(time: number, reference: number | undefined): void {
     const s = $('hud-split');
     s.textContent = reference === undefined ? formatTime(time) : formatDelta(time - reference);
@@ -289,7 +373,7 @@ export class Ui {
 
   hud(dt: number, time: number, speed: number): void {
     this.time.textContent = formatTime(time);
-    this.speed.textContent = String(Math.round(speed * 3.6));
+    this.speed.textContent = String(speedIn(this.settings.units, speed));
     if (this.toastTimer > 0) {
       this.toastTimer -= dt;
       if (this.toastTimer <= 0) this.toastEl.classList.remove('show');

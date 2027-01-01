@@ -1,6 +1,23 @@
 import { type BikeSim, type Controls, G, neutralControls } from '../physics/bike';
 import { SURFACES, type Track } from '../world/track';
 
+const target = { x: 0, y: 0, z: 0, tx: 0, tz: 0 };
+
+/** Pure pursuit: the steering input that heads for a point on the centreline ahead of `s`. */
+export function pursuitSteer(sim: BikeSim, track: Track, s: number): number {
+  const f = sim.forward;
+  const hl = Math.hypot(f.x, f.z) || 1;
+  const v = Math.max(sim.speed, 1);
+  track.pointAt(s + 3.5 + 0.55 * v, target);
+  const dx = target.x - sim.px;
+  const dz = target.z - sim.pz;
+  const dist = Math.hypot(dx, dz) || 1;
+  // sin of the angle from heading to target; positive when the target is to the left.
+  const sinErr = (dx * (f.z / hl) - dz * (f.x / hl)) / dist;
+  const kappa = (2 * sinErr) / dist;
+  return Math.max(-1, Math.min(1, -kappa / sim.maxCurvature(kappa, v * v)));
+}
+
 /**
  * A simple rider: pure-pursuit steering along the centreline and a speed profile limited by
  * corner radius with look-ahead braking. Used to prove both levels are rideable and for demos.
@@ -8,7 +25,6 @@ import { SURFACES, type Track } from '../world/track';
 export class Autopilot {
   private profile: Float64Array;
   private loc = { s: 0, t: 0, d: 0 };
-  private pt = { x: 0, y: 0, z: 0, tx: 0, tz: 0 };
   readonly controls: Controls = neutralControls();
   /** Last known distance along the trail. */
   s = 0;
@@ -38,20 +54,7 @@ export class Autopilot {
     const c = this.controls;
     const track = this.track;
     if (track.locate(sim.px, sim.pz, this.loc)) this.s = this.loc.s;
-    const f = sim.forward;
-    const hl = Math.hypot(f.x, f.z) || 1;
-    const hx = f.x / hl;
-    const hz = f.z / hl;
-    const v = Math.max(sim.speed, 1);
-    const look = 3.5 + 0.55 * v;
-    track.pointAt(this.s + look, this.pt);
-    const dx = this.pt.x - sim.px;
-    const dz = this.pt.z - sim.pz;
-    const dist = Math.hypot(dx, dz) || 1;
-    // sin of the angle from heading to target; positive when the target is to the left.
-    const sinErr = (dx * hz - dz * hx) / dist;
-    const kappa = (2 * sinErr) / dist;
-    c.steer = Math.max(-1, Math.min(1, -kappa / sim.maxCurvature(kappa, v * v)));
+    c.steer = pursuitSteer(sim, track, this.s);
 
     const target = this.profile[Math.max(0, Math.min(this.profile.length - 1, Math.round(this.s)))];
     const err = sim.speed - target;

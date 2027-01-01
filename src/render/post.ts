@@ -151,7 +151,7 @@ export class Post {
         vec2 q = vUv - vec2(0.5, 0.52);
         float r = length(q);
         vec3 c = texture2D(t, vUv).rgb;
-        float amt = speed * smoothstep(0.3, 0.85, r) * 0.018;
+        float amt = speed * smoothstep(0.3, 0.88, r) * 0.019;
         if (amt > 0.0005) {
           float j = hash(gl_FragCoord.xy + time);
           for (int i = 1; i <= 5; i++) c += texture2D(t, vUv - q * amt * (float(i) - j) * 1.4).rgb;

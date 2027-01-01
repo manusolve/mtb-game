@@ -123,7 +123,7 @@ export class GaragePanel {
         add(p);
       }
       for (const s of shocks) add(this.option(s.id === b.shock, s.name, s.spring, `${s.blurb} Modelled on the ${s.after}.`, set(() => (b.shock = s.id))));
-      const push = el('button', 'plain', 'Push down on the bike');
+      const push = el('button', 'btn', 'Push down on the bike');
       push.addEventListener('click', () => this.onPush());
       add(push);
     } else if (this.tab === 'parts') {
@@ -153,12 +153,19 @@ export class GaragePanel {
       input.value = b.number;
       input.maxLength = 3;
       input.setAttribute('aria-label', 'Race number');
-      input.addEventListener('input', () => {
-        input.value = input.value.replace(/[^0-9A-Za-z]/g, '').toUpperCase();
-        b.number = input.value;
+      const number = (v: string): void => {
+        input.value = v;
+        b.number = v;
         this.commit(true);
-      });
-      field.append(input);
+      };
+      input.addEventListener('input', () => number(input.value.replace(/[^0-9A-Za-z]/g, '').toUpperCase()));
+      // Buttons, so the number can be set from a controller.
+      const step = (label: string, d: number): HTMLButtonElement => {
+        const s = el('button', 'btn', label);
+        s.addEventListener('click', () => number(String((((parseInt(b.number, 10) || 0) + d) % 1000 + 1000) % 1000)));
+        return s;
+      };
+      field.append(step('−10', -10), step('−1', -1), input, step('+1', 1), step('+10', 10));
       add(field);
       for (const g of PAINT_GROUPS) {
         add(el('div', 'group', g.name));
@@ -173,7 +180,7 @@ export class GaragePanel {
           add(r);
         }
       }
-      const reset = el('button', 'plain', 'Back to factory colours');
+      const reset = el('button', 'btn', 'Back to factory colours');
       reset.addEventListener('click', () => {
         b.paint = defaultBuild(b.bike).paint;
         this.commit(false);

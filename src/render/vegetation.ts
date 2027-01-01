@@ -1,10 +1,10 @@
 import * as THREE from 'three';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import type { Theme } from '../world/levels';
-import { mulberry32 } from '../world/noise';
+import { mulberry32, vnoise } from '../world/noise';
 import type { Tree, World } from '../world/world';
 import { Painter } from './terrain';
-import { boughTexture, fernTexture, grassTexture, groundTextures } from './textures';
+import { boughTexture, fernTexture, grassTexture, groundTextures, leafTexture } from './textures';
 
 /** Shared clock for everything that moves in the wind. */
 export const windTime = { value: 0 };
@@ -344,6 +344,14 @@ export class Vegetation {
     const fern = mergeGeometries(Array.from({ length: 8 }, (_, i) => card(0.34, 0.85, 0.75 + (i % 3) * 0.14, (i / 8) * Math.PI * 2)))!;
     const grassMat = foliageMaterial(grassTexture(), 0.09, 0.3);
     const fernMat = foliageMaterial(fernTexture(), 0.03, 0.4);
+    const bush = mergeGeometries([
+      ...[0, 1, 2, 3].map((i) => card(1.1, 0.95, 0.28, (i * Math.PI) / 4 + (i % 2) * Math.PI)),
+      card(0.9, 0.7, 1.15, 0.4),
+      card(0.9, 0.7, 1.15, 3.5),
+    ])!;
+    const bushMat = foliageMaterial(leafTexture(), 0.04, 0.35);
+    const scrubA = new THREE.Color(theme.scrub[0]);
+    const scrubB = new THREE.Color(theme.scrub[1]);
     const tint = new THREE.Color(theme.grassTint);
     const dry = new THREE.Color(0xe2c98c);
 
@@ -365,7 +373,9 @@ export class Vegetation {
     for (let s0 = track.sMin; s0 < track.sMax - 1; s0 += GRASS_BUCKET) {
       const grass: Item[] = [];
       const ferns: Item[] = [];
-      for (let i = 0; i < 1500; i++) {
+      const bushes: Item[] = [];
+      const thicket: Item[] = [];
+      for (let i = 0; i < 2300; i++) {
         const s = s0 + rnd() * GRASS_BUCKET;
         const u = rnd();
         const hw = track.widthAt(s);
@@ -376,17 +386,36 @@ export class Vegetation {
         const y = track.heightAt(x, z);
         if (track.gullyAt(s) > 0.1 && Math.abs(t) < hw + 1.5) continue;
         painter.at(x, z, 1, true, w);
-        if (rnd() < w[2] * 1.7 - 0.12) {
+        if (rnd() < w[2] * 1.7 - 0.08) {
           const edge = Math.min(1, 0.45 + (Math.abs(t) - hw) * 0.4);
           grass.push(item(x, y, z, (0.6 + rnd() * 0.75) * edge, tint.clone().lerp(dry, rnd() * rnd() * 0.8).multiplyScalar(0.75 + rnd() * 0.45)));
-        } else if (i % 9 === 0 && track.forestAt(s) > 0.6 && Math.abs(t) > hw + 0.9 && rnd() < theme.grassiness * 0.8) {
-          ferns.push(item(x, y, z, 0.65 + rnd() * 0.75, new THREE.Color().setScalar(0.75 + rnd() * 0.4)));
+        } else if (i % 4 === 0 && track.forestAt(s) > 0.35 && Math.abs(t) > hw + 0.8 && rnd() < theme.grassiness * 0.9) {
+          ferns.push(item(x, y, z, 0.65 + rnd() * 0.8, new THREE.Color().setScalar(0.75 + rnd() * 0.4)));
         }
+      }
+      // Bushes: low ones hugging the trail, a deep thicket behind them.
+      for (let i = 0; i < 330; i++) {
+        const close = i < 120;
+        const s = s0 + rnd() * GRASS_BUCKET;
+        const hw = track.widthAt(s);
+        const out = close ? 0.9 + rnd() * 5 : 4.5 + rnd() ** 1.4 * 34;
+        const t = (rnd() < 0.5 ? -1 : 1) * (hw + out);
+        track.pointAt(s, p);
+        const x = p.x + p.tz * t;
+        const z = p.z - p.tx * t;
+        if (track.gullyAt(s) > 0.1 && out < 2) continue;
+        if (vnoise(x / 7, z / 7, 131) + rnd() * 0.5 < 0.1) continue;
+        if (track.distanceBrute(x, z) < hw + 0.8) continue;
+        const scale = close ? 0.3 + Math.min(0.6, out * 0.12) * (0.5 + rnd()) : 0.8 + rnd() * 1.2;
+        const c = scrubA.clone().lerp(scrubB, Math.max(0, Math.min(1, 0.5 + 1.4 * vnoise(x / 11, z / 11, 133)))).multiplyScalar(0.8 + rnd() * 0.45);
+        (close ? bushes : thicket).push(item(x, track.heightAt(x, z) - 0.06, z, scale, c));
       }
       track.pointAt(s0 + GRASS_BUCKET / 2, p);
       for (const [list, geo, mat, range] of [
-        [grass, tuft, grassMat, 62],
-        [ferns, fern, fernMat, 85],
+        [grass, tuft, grassMat, 70],
+        [ferns, fern, fernMat, 90],
+        [bushes, bush, bushMat, 90],
+        [thicket, bush, bushMat, 150],
       ] as const) {
         if (!list.length) continue;
         const mesh = new THREE.InstancedMesh(geo, mat, list.length);
