@@ -298,7 +298,7 @@ export class Game {
     this.offTimer = 0;
     this.dust.clear();
     this.input.clearActions();
-    this.autopilot = this.demo ? new Autopilot(track, LEVELS[i].grade === 'flow' ? 12 : i === 1 ? 11 : 9) : null;
+    this.autopilot = this.demo ? new Autopilot(track, { green: 11, blue: 11, red: 12, jump: 12, black: 11, double: 9 }[LEVELS[i].grade]) : null;
     this.ui.showRide(LEVELS[i]);
     this.input.blockCrouch();
   }

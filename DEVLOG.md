@@ -29,9 +29,16 @@ agents to do the same.
 | Settings: km/h or mph, air, pumping and steering help; jumps in feet | Done |
 | Controller-first grid UI, button icons, full-page pause, new pad diagram | Done |
 | Views on Y, get back on with B | Done |
+| Colour picking jumps to the swatches and back to the part | Done |
+| More accurate jump measurement | Done, tested |
+| Steering turns further and feels controllable | Done, measured; needs a person with a controller |
+| Near-real visuals for rider and bikes | Much improved, but not photo-real: everything is still generated in code |
+| No spring-back after landing | Done, tested |
+| Green, blue and red jump line trails | Done: six trails |
 
 ### Open problems
 
+- Six trails now load up front: about 21 s in software rendering (12 s for three).
 - Handling, the assists and the sense of speed still need a person with a real controller. Headless tests used a
   simulated pad.
 - At flat-out pace the test rider can still overshoot the last jumps on Pinewood and Black Ridge.
@@ -256,3 +263,25 @@ layout, better pad diagram, full-page pause, views on Y, one get-back-on button.
   Xbox pad and took screenshots; no console errors.
 - **Fixed from the screenshots:** settings styling leaked onto the top tabs, the HUD showed through the pause
   screen, the speed blur was too strong, and the side view sat behind the course tape.
+
+### 2027-01-01 Request: colour picking, jumps, steering, visuals, rebound, three trails
+
+Asked: jump to the colour box after choosing a part and back afterwards; more accurate jump measurement; more
+controllable steering; player and bikes overhauled to look almost real; no rebound after landing; trails at
+green, blue, red, black diamond, double black diamond, plus a red jump line.
+
+- **Painting:** A on a part focuses its current swatch; A on a swatch (or B) returns to the part.
+- **Jumps:** were measured from 0.12 s after take-off, at the centre of mass. Now from the back wheel's last
+  contact to its position at touchdown.
+- **Steering:** side grip raised by 1.6, faster roll, larger drawn bar angle. Full braking gives up 40% of the
+  turn; without that the bikes spun (up to 0.89 rad out of line).
+- **Rebound:** after more than 0.3 s in the air, suspension and legs return slowly for 0.9 s. Applying it to every
+  small hop made the hardtail nose over on Pinewood's steps.
+- **Rider:** trunk, arms and legs are now continuous skins re-fitted each frame, replacing separate segments with
+  ball joints. New hands, shoes, knee pads, fabric and skin surfaces.
+- **Bikes:** rounder tyres and rims, sidewalls, spoke nipples, valve, rotor bolts, linked chain, rim and fork
+  graphics, headset spacers, shifters, pivot bolts, surface grain.
+- **Trails:** Meadow Mile (green), Foxglove Trail (blue), Skyline Jump Line. The first jump line crashed the test
+  rider above 11 m/s; lips were lowered and landings lengthened, now clean at 9 to 14 m/s on all bikes.
+- **Checks:** tests and build pass; screenshots from headless Chrome (software rendering).
+

@@ -6,9 +6,15 @@ import { CRANK } from '../physics/pose';
 import { mulberry32 } from '../world/noise';
 import { LINKAGES, Linkage } from './linkage';
 import { V, barrel, box, merge, plate, rod, span, sweep, toothed } from './shapes';
+import { grain, orangePeel } from './surface';
 import { clothTexture } from './textures';
 
 type Geo = THREE.BufferGeometry;
+
+/** Most chain links ever drawn. */
+const LINKS = 120;
+const Z = V(0, 0, 1);
+const ONE = V(1, 1, 1);
 
 /** What moves on the bike, in the units the simulation uses. */
 export interface BikePose {
@@ -44,7 +50,7 @@ function tyreGeometry(R: number, tread: string): Geo {
   const minor = tread === 'fast' ? 0.029 : 0.031;
   const knob = tread === 'soft' ? 0.0085 : tread === 'fast' ? 0.0028 : 0.0072;
   const major = R - minor - knob;
-  const casing = new THREE.TorusGeometry(major, minor, 12, 56);
+  const casing = new THREE.TorusGeometry(major, minor, 20, 112);
   casing.rotateY(Math.PI / 2);
   const parts: Geo[] = [casing];
   const rnd = mulberry32(3);
@@ -72,7 +78,7 @@ function tyreGeometry(R: number, tread: string): Geo {
 function rimGeometry(R: number): Geo {
   const r = R - 0.062;
   const pts = ([[-0.014, r + 0.012], [-0.015, r + 0.002], [-0.012, r - 0.01], [-0.005, r - 0.019], [0.005, r - 0.019], [0.012, r - 0.01], [0.015, r + 0.002], [0.014, r + 0.012], [0.011, r + 0.006], [-0.011, r + 0.006], [-0.014, r + 0.012]] as [number, number][]).map(([x, y]) => new THREE.Vector2(y, x));
-  const g = new THREE.LatheGeometry(pts, 72);
+  const g = new THREE.LatheGeometry(pts, 128);
   g.rotateZ(Math.PI / 2);
   return g;
 }
@@ -86,6 +92,66 @@ function spokeGeometry(R: number): Geo {
     const a = (i / 32) * Math.PI * 2;
     const h = a + cross * 1.25;
     parts.push(rod(V(0.029 * side, Math.cos(h) * 0.027, Math.sin(h) * 0.027), V(0.003 * side, Math.cos(a) * r1, Math.sin(a) * r1), 0.0011, 0.0011, 4));
+  }
+  return merge(parts);
+}
+
+/** Brass-coloured spoke nipples seated in the rim, and the tyre valve. */
+function nippleGeometry(R: number): Geo {
+  const parts: Geo[] = [];
+  const r1 = R - 0.08;
+  for (let i = 0; i < 32; i++) {
+    const a = (i / 32) * Math.PI * 2;
+    const side = i % 2 ? 0.003 : -0.003;
+    parts.push(rod(V(side, Math.cos(a) * (r1 - 0.012), Math.sin(a) * (r1 - 0.012)), V(side, Math.cos(a) * (r1 + 0.002), Math.sin(a) * (r1 + 0.002)), 0.0022, 0.0026, 6));
+  }
+  const v = Math.PI / 32;
+  const at = (r: number): THREE.Vector3 => V(0, Math.cos(v) * r, Math.sin(v) * r);
+  parts.push(rod(at(r1 - 0.035), at(r1), 0.0032, 0.0032, 8), rod(at(r1 - 0.044), at(r1 - 0.035), 0.0045, 0.0045, 10), rod(at(r1 - 0.006), at(r1), 0.006, 0.006, 10));
+  return merge(parts);
+}
+
+/** Graphics printed on the side walls of the rim, both sides. */
+function rimDecals(R: number): Geo {
+  const r = R - 0.062;
+  const parts: Geo[] = [];
+  for (const side of [-1, 1]) {
+    for (const mid of [Math.PI / 2, -Math.PI / 2]) {
+      const g = new THREE.PlaneGeometry(1, 1, 40, 1);
+      const p = g.getAttribute('position');
+      for (let i = 0; i < p.count; i++) {
+        const a = mid - side * p.getX(i) * 0.9;
+        const q = r - 0.004 + p.getY(i) * 0.014;
+        p.setXYZ(i, side * 0.0158, Math.cos(a) * q, Math.sin(a) * q);
+      }
+      g.computeVertexNormals();
+      parts.push(g);
+    }
+  }
+  return merge(parts);
+}
+
+/** One outer and one inner chain link: side plates with waisted outline, pins and rollers. */
+function linkGeometry(): Geo {
+  const P = 0.0127;
+  const parts: Geo[] = [];
+  const outline: [number, number][] = [];
+  for (let i = 0; i <= 8; i++) {
+    const a = Math.PI / 2 + (i / 8) * Math.PI;
+    outline.push([Math.cos(a) * 0.0046 - P / 2, Math.sin(a) * 0.0046]);
+  }
+  outline.push([0, -0.003]);
+  for (let i = 0; i <= 8; i++) {
+    const a = -Math.PI / 2 + (i / 8) * Math.PI;
+    outline.push([Math.cos(a) * 0.0046 + P / 2, Math.sin(a) * 0.0046]);
+  }
+  outline.push([0, 0.003]);
+  for (const [z, x] of [
+    [0, 0.0036],
+    [P, 0.0022],
+  ]) {
+    for (const s of [-1, 1]) parts.push(plate(outline.map(([a, b]) => [a + z, b] as [number, number]), 0.0009, x * s, [], 0));
+    parts.push(barrel(0.0038, 0.0034, 0, 0, z - P / 2, 10), barrel(0.0017, 0.0092, 0, 0, z + P / 2, 8));
   }
   return merge(parts);
 }
@@ -202,9 +268,14 @@ export class BikeModel {
   private coil: THREE.Group | null = null;
   private rearFixed!: THREE.Group;
   private linkage: Linkage | null = null;
-  private chain: THREE.Mesh[] = [];
-  private chainTex: THREE.Texture;
+  private chain!: THREE.InstancedMesh;
+  private linkM = new THREE.Matrix4();
+  private linkQ = new THREE.Quaternion();
+  private linkP = V(0, 0, 0);
   private sidewall = new THREE.MeshStandardMaterial({ map: text('FALL LINE', 100, '#e8c21c', null, 1024, 128), transparent: true, roughness: 0.8, polygonOffset: true, polygonOffsetFactor: -2 });
+  private rimPaint = new THREE.MeshStandardMaterial({ map: text('FALL LINE  ///  ALLOY', 74, '#e9e6df', null, 1024, 96), transparent: true, roughness: 0.45, polygonOffset: true, polygonOffsetFactor: -2 });
+  private forkPaint = new THREE.MeshStandardMaterial({ transparent: true, roughness: 0.35, polygonOffset: true, polygonOffsetFactor: -2 });
+  private wall = new THREE.MeshStandardMaterial({ color: 0x17130f, roughness: 0.68, normalMap: grain(40, 4), transparent: true, opacity: 0.85 });
   private springLen = 0.1;
   private mountP = V(0, 0, 0);
   private a = V(0, 0, 0);
@@ -212,19 +283,6 @@ export class BikeModel {
   private c = V(0, 0, 0);
 
   constructor(build: Build) {
-    this.chainTex = clothTexture(
-      (ctx, w, h) => {
-        ctx.fillStyle = '#555';
-        ctx.fillRect(0, 0, w, h);
-        ctx.fillStyle = '#fff';
-        ctx.fillRect(0, h * 0.08, w, h * 0.34);
-        ctx.fillStyle = '#ddd';
-        ctx.fillRect(w * 0.2, h * 0.55, w * 0.6, h * 0.36);
-      },
-      16,
-      32,
-    );
-    this.chainTex.wrapS = this.chainTex.wrapT = THREE.RepeatWrapping;
     this.setBuild(build);
   }
 
@@ -233,7 +291,6 @@ export class BikeModel {
       if (o instanceof THREE.Mesh) o.geometry.dispose();
     });
     this.group.clear();
-    this.chain = [];
     this.pedals = [];
     this.arm = this.stay = this.rocker = this.shockBody = this.shaft = this.coil = null;
     this.linkage = null;
@@ -245,6 +302,7 @@ export class BikeModel {
     this.def = bikeById(build.bike);
     this.spec = specFor(build);
     for (const k of Object.keys(build.paint) as PartId[]) this.mats[k] ??= new THREE.MeshPhysicalMaterial({ roughness: 0.5 });
+    this.texture();
     this.repaint(build);
     this.buildWheels();
     this.buildFork();
@@ -252,6 +310,28 @@ export class BikeModel {
     this.buildDrivetrain();
     this.group.traverse((o) => (o.frustumCulled = false));
     this.pose({ rearX: this.spec.rear.sag, frontX: this.spec.front.sag, rearAngle: 0, frontAngle: 0, steer: 0, crank: Math.PI / 2 });
+  }
+
+  /** Surface grain, so lacquer, rubber and metal catch the light differently. */
+  private texture(): void {
+    const rubber = grain(6, 2);
+    const fine = grain(14, 14);
+    const peel = orangePeel(2, 2);
+    const set = (ids: PartId[], map: THREE.Texture, strength: number): void => {
+      for (const id of ids) {
+        this.mats[id].normalMap = map;
+        this.mats[id].normalScale.set(strength, strength);
+      }
+    };
+    set(['tyres'], rubber, 0.8);
+    set(['grips', 'saddle', 'guards', 'strap', 'hoses'], fine, 0.7);
+    set(['lowers', 'crown', 'stem', 'bars', 'cranks', 'calipers', 'mech', 'shock', 'link'], fine, 0.12);
+    for (const id of ['frame', 'swingarm'] as const) {
+      this.mats[id].clearcoatNormalMap = peel;
+      this.mats[id].clearcoatNormalScale.set(0.25, 0.25);
+    }
+    // Brushed and anodised parts smear their highlights.
+    for (const id of ['stanchion', 'rotors', 'ring', 'cassette'] as const) this.mats[id].anisotropy = 0.6;
   }
 
   /** Colours and finish only; no geometry is touched. */
@@ -285,6 +365,12 @@ export class BikeModel {
       k.add('tyres', tyreGeometry(R, build.tyre));
       k.add(front ? 'rimF' : 'rimR', rimGeometry(R));
       k.add('spokes', spokeGeometry(R));
+      k.add('cassette', nippleGeometry(R));
+      // Six rotor bolts.
+      for (let i = 0; i < 6; i++) {
+        const a = (i / 6) * Math.PI * 2;
+        k.add('levers', barrel(0.0034, 0.006, half - 0.011, Math.cos(a) * 0.022, Math.sin(a) * 0.022, 8));
+      }
       k.add('hubs', barrel(0.017, half * 2 - 0.012), barrel(0.03, 0.006, 0.029), barrel(0.03, 0.006, -0.029), barrel(0.021, 0.02, half - 0.012), barrel(0.021, 0.02, -half + 0.012));
       k.add('rotors', rotorGeometry(front ? 0.11 : 0.1, half - 0.012));
       if (!front) {
@@ -294,7 +380,21 @@ export class BikeModel {
       k.flush(g, this.mats);
       const logo = new THREE.Mesh(sidewallText(R, build.tyre), this.sidewall);
       logo.userData.part = 'tyres';
-      g.add(logo);
+      const rimArt = new THREE.Mesh(rimDecals(R), this.rimPaint);
+      rimArt.userData.part = front ? 'rimF' : 'rimR';
+      // A slightly smoother band of casing between the tread and the rim.
+      const walls = merge(
+        [-1, 1].map((s) => {
+          const major = R - 0.031 - (build.tyre === 'soft' ? 0.0085 : build.tyre === 'fast' ? 0.0028 : 0.0072);
+          const w = new THREE.RingGeometry(major - 0.021, major + 0.012, 112, 1);
+          w.rotateY((Math.PI / 2) * s);
+          w.translate(s * 0.0295, 0, 0);
+          return w;
+        }),
+      );
+      const wall = new THREE.Mesh(walls, this.wall);
+      wall.userData.part = 'tyres';
+      g.add(wall, logo, rimArt);
       return g;
     };
     this.frontWheel = make(spec.wheelFront, true);
@@ -372,6 +472,17 @@ export class BikeModel {
       );
     }
 
+    // Headset spacers, bar-end plugs, shifter and dropper lever with their cables.
+    for (let i = 0; i < 3; i++) k.add(i === 1 ? 'levers' : 'crown', rod(V(0, top + 0.005 + i * 0.007, zS), V(0, top + 0.0108 + i * 0.007, zS), 0.023, 0.023, 24));
+    for (const s of [-1, 1]) {
+      const end = V(0.397 * s, barY + 0.034, barZ - 0.063);
+      k.add('levers', rod(end, end.clone().add(V(0.012 * s, 0.0004, -0.003)), 0.0155, 0.014, 20));
+      k.add('levers', box(0.022, 0.02, 0.028, 0.205 * s, barY + 0.004, barZ + 0.016), box(0.03, 0.006, 0.013, 0.225 * s, barY - 0.018, barZ + 0.006, 0.4));
+      k.add('hoses', sweep([V(0.2 * s, barY + 0.004, barZ + 0.028), V(0.12 * s, barY - 0.035, barZ + 0.085), V(0.03 * s, c - 0.01, zS + 0.06), V(0.012 * s, c - 0.07, zS - 0.02)], [[0, 0.002, 0.002], [1, 0.002, 0.002]], 8, 30));
+    }
+    // Stem faceplate.
+    k.add('stem', box(0.056, 0.036, 0.012, 0, barY, barZ + 0.019));
+
     if (build.accessories.includes('light')) {
       k.add('light', box(0.045, 0.032, 0.05, 0.062, barY + 0.03, barZ + 0.006), barrel(0.0195, 0.016, 0.062, barY, barZ));
       const lens = rod(V(0.062, barY + 0.03, barZ + 0.031), V(0.062, barY + 0.03, barZ + 0.034), 0.012, 0.012, 16);
@@ -443,6 +554,22 @@ export class BikeModel {
       l.add('guards', shell(0), under);
     }
     l.flush(this.lowers, this.mats);
+    this.forkPaint.map?.dispose();
+    this.forkPaint.map = text(fork.after.split(' ')[0].length > 2 ? 'FALL LINE' : 'FL', 84, '#ffffff', null, 640, 112, '900');
+    this.forkPaint.needsUpdate = true;
+    for (const s of [-1, 1]) {
+      const g = new THREE.CylinderGeometry(R1 + 0.0004, R1 + 0.0004, 0.2, 18, 1, true, (s * Math.PI) / 2 - 0.9, 1.8);
+      // Lettering runs up the leg.
+      const uv = g.getAttribute('uv');
+      for (let i = 0; i < uv.count; i++) {
+        const u = uv.getX(i);
+        uv.setXY(i, s > 0 ? uv.getY(i) : 1 - uv.getY(i), s > 0 ? 1 - u : u);
+      }
+      const m = new THREE.Mesh(g, this.forkPaint);
+      m.userData.part = 'lowers';
+      m.position.set(legX * s, 0.21, 0.001);
+      this.lowers.add(m);
+    }
     this.lowers.add(this.frontWheel);
   }
 
@@ -515,6 +642,7 @@ export class BikeModel {
         : [[0.0, 0.012], [root.z + 0.012, root.y], [root.z + 0.04, root.y + 0.05], [mount.z + 0.014, mount.y + 0.013], [mount.z - 0.014, mount.y + 0.013]];
       for (const s of [-1, 1]) k.add('frame', plate(web, 0.008, 0.0225 * s));
       k.add('hubs', barrel(0.0075, 0.064, 0, mount.y, mount.z), barrel(0.012, 0.09, 0, L.pivot[0], L.pivot[1]), barrel(0.013, 0.084, 0, ry, rz));
+      for (const [y, z] of [L.pivot, [ry, rz]]) for (const s of [-1, 1]) k.add('levers', barrel(0.0062, 0.005, 0.0465 * s, y, z, 6), barrel(0.0095, 0.002, 0.0448 * s, y, z, 20));
     }
 
     // Seatpost and saddle: low on the big bikes, up on a dropper on the others.
@@ -811,18 +939,10 @@ export class BikeModel {
     fixed.flush(this.group, this.mats);
 
     // Chain runs: top, bottom to lower jockey, and the short loop through the cage.
-    for (let i = 0; i < 4; i++) {
-      const g = new THREE.BoxGeometry(0.007, 1, 0.009);
-      const tex = this.chainTex.clone();
-      tex.repeat.set(1, 16);
-      const mat = this.mats.chain;
-      mat.map = tex;
-      const m = new THREE.Mesh(g, mat);
-      m.userData.part = 'chain';
-      m.castShadow = true;
-      this.chain.push(m);
-      this.group.add(m);
-    }
+    this.chain = new THREE.InstancedMesh(linkGeometry(), this.mats.chain, LINKS);
+    this.chain.userData.part = 'chain';
+    this.chain.castShadow = true;
+    this.group.add(this.chain);
     // Derailleur hangs off the dropout and travels with the wheel.
     this.mech = new THREE.Group();
     const mk = new Kit();
@@ -888,19 +1008,31 @@ export class BikeModel {
     const x = -0.051;
     const cog = 0.034;
     const R = this.ringR;
-    const idler = this.def.id === 'magpie';
-    const [t0, t1, t2, t3] = this.chain;
-    if (idler) {
-      const [py, pz] = LINKAGES.magpie.pivot;
-      span(t0, a.set(x, py + 0.044, pz + 0.014), b.set(x, ay + cog, az));
-      span(t3, a.set(x, py + 0.03, pz + 0.034), b.set(x, 0.03, R));
-    } else {
-      span(t0, a.set(x, R, -0.004), b.set(x, ay + cog, az));
-      t3.visible = false;
+    const runs: [number, number, number, number][] =
+      this.def.id === 'magpie'
+        ? [
+            [LINKAGES.magpie.pivot[0] + 0.044, LINKAGES.magpie.pivot[1] + 0.014, ay + cog, az],
+            [LINKAGES.magpie.pivot[0] + 0.03, LINKAGES.magpie.pivot[1] + 0.034, 0.03, R],
+          ]
+        : [[R, -0.004, ay + cog, az]];
+    runs.push([-R, 0.002, ay - 0.13, az + 0.036], [ay - 0.1, az + 0.046, ay - 0.05, az + 0.004]);
+    // Lay links along each run; `travel` slides them on as the cranks turn.
+    const pitch = 0.0254;
+    const travel = ((((s.crank * R) % pitch) + pitch) % pitch);
+    let n = 0;
+    for (const [y0, z0, y1, z1] of runs) {
+      a.set(x, y0, z0);
+      b.set(x, y1, z1);
+      const len = a.distanceTo(b);
+      c.subVectors(b, a).divideScalar(len || 1);
+      this.linkQ.setFromUnitVectors(Z, c);
+      for (let d = travel; d < len && n < LINKS; d += pitch) {
+        this.linkM.compose(this.linkP.copy(a).addScaledVector(c, d), this.linkQ, ONE);
+        this.chain.setMatrixAt(n++, this.linkM);
+      }
     }
-    span(t1, a.set(x, -R, 0.002), b.set(x, ay - 0.13, az + 0.036));
-    span(t2, a.set(x, ay - 0.1, az + 0.046), b.set(x, ay - 0.05, az + 0.004));
-    if (this.mats.chain.map) this.mats.chain.map.offset.y = (s.crank * 32) / (Math.PI * 2) / 2;
+    this.chain.count = n;
+    this.chain.instanceMatrix.needsUpdate = true;
   }
 
   /** Which paint part a ray hits, for picking parts by clicking the bike. */
