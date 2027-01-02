@@ -1,4 +1,4 @@
-# Fall Line
+# Mach Slapper
 
 A downhill mountain bike game that runs in the browser. Three.js and TypeScript, with every model, texture and sound generated in code.
 
@@ -55,4 +55,4 @@ Setup changes how the bike rides. Head angle, wheelbase and trail set how fast i
 
 ## Development
 
-`?demo` lets the test rider take the run, and `?level=1` starts a trail directly. `?debug` stops the normal loop so scripts can step it through `window.fallLine.debugAdvance(seconds)`.
+`?demo` lets the test rider take the run, and `?level=1` starts a trail directly. `?debug` stops the normal loop so scripts can step it through `window.machSlapper.debugAdvance(seconds)`.

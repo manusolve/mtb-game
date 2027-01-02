@@ -1,4 +1,4 @@
-# Fall Line development log
+# Mach Slapper development log
 
 A running record of what was asked for, what was done, what was measured and what is still open.
 Newest status is at the top; the log below it is in time order. Times are UTC.
@@ -35,6 +35,7 @@ agents to do the same.
 | Near-real visuals for rider and bikes | Much improved, but not photo-real: everything is still generated in code |
 | No spring-back after landing | Done, tested |
 | Green, blue and red jump line trails | Done: six trails |
+| Rename to Mach Slapper | Done; the GitHub repository and folder are still `mtb-game` |
 
 ### Open problems
 
@@ -285,3 +286,17 @@ green, blue, red, black diamond, double black diamond, plus a red jump line.
   rider above 11 m/s; lips were lowered and landings lengthened, now clean at 9 to 14 m/s on all bikes.
 - **Checks:** tests and build pass; screenshots from headless Chrome (software rendering).
 
+### 2027-01-01 Request: rename to Mach Slapper
+
+Asked: change the name all over the project to Mach Slapper (it was Fall Line, package `mtb-game`).
+
+- **Name:** page title, loading screen, menu, README, this log's title, package name (`mach-slapper`), and the
+  lettering on tyres, rims, fork and jersey. Fork lettering is smaller so the longer name fits.
+- **Scripts:** the `?debug` handle is now `window.machSlapper`.
+- **Saves:** storage keys now start with `machslapper.`. Old `fallline.` times, builds and settings are moved
+  over on first load, with a test.
+- **Checks:** 143 tests and the build pass on the rename alone, in a separate copy, because other physics edits
+  were in progress in the working folder. Lettering widths measured in headless Chrome; the game itself was not
+  opened to look at it.
+- **Found:** on Windows, `npm test` fails to load any test when the shell's path starts with a lowercase `c:`.
+  It did this before the rename too. Use `C:`.

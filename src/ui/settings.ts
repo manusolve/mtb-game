@@ -9,7 +9,7 @@ export interface Settings {
 
 export const VIEWS = ['Chase', 'Close', 'High', 'Helmet', 'Side'] as const;
 
-const KEY = 'fallline.settings';
+const KEY = 'machslapper.settings';
 
 export function defaultSettings(): Settings {
   return { units: 'kmh', airHelp: false, pumpHelp: false, steerHelp: false, view: 0 };
