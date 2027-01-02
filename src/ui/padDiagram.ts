@@ -15,7 +15,7 @@ const CARD_W = 292;
 const CALLOUTS: Callout[] = [
   { side: 'left', y: 60, to: [486, 132], name: 'LT', does: 'Brake' },
   { side: 'left', y: 142, to: [470, 180], name: 'LB', does: 'Rear brake only (skid)' },
-  { side: 'left', y: 224, to: [452, 262], name: 'Left stick', does: 'Steer. Up / down shifts weight' },
+  { side: 'left', y: 224, to: [452, 262], name: 'Left stick', does: 'Steer. Up / down: lean fwd / back' },
   { side: 'left', y: 306, to: [554, 262], name: 'View', does: 'Restart run' },
   { side: 'left', y: 388, to: [512, 338], name: 'D-pad', does: 'Move in menus' },
   { side: 'right', y: 60, to: [714, 132], name: 'RT', does: 'Sprint' },
@@ -24,7 +24,7 @@ const CALLOUTS: Callout[] = [
   { side: 'right', y: 270, to: [772, 262], name: 'B', does: 'Get back on. Back in menus', colour: '#e5483c' },
   { side: 'right', y: 340, to: [740, 292], name: 'A', does: 'Hold to crouch, let go to hop', colour: '#62c443' },
   { side: 'right', y: 410, to: [694, 272], name: 'X', does: 'Rear brake only (skid)', colour: '#3d93e8' },
-  { side: 'right', y: 480, to: [690, 362], name: 'Right stick', does: 'Back end ← →, pump ↓ ↑' },
+  { side: 'right', y: 480, to: [690, 362], name: 'Right stick', does: 'Whip / spin ← →, pump ↓ ↑' },
   { side: 'top', y: 14, to: [638, 252], name: 'Menu', does: 'Pause' },
 ];
 

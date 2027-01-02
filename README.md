@@ -16,9 +16,18 @@ npm run dev
 - **Meadow Mile** (green): wide and gentle, long bends and soft rollers.
 - **Foxglove Trail** (blue): smooth and quicker, berms, small tabletops, one little drop.
 - **Bluebell Run** (red): fast flow with berms, rollers, friendly jumps and two small drops.
-- **Skyline Jump Line** (red jump line): tabletops, step-downs and two gaps joined by big berms.
+- **Skyline Jump Line** (red jump line): ten big tabletops and two gaps joined by wide berms.
 - **Pinewood Flow** (black diamond): forest singletrack with roots, two rock gardens, drops and built jumps.
 - **Black Ridge** (double black diamond): an exposed race track with rock steps, blind rolls, stacked drops, off-camber roots and a gap.
+- **Trail Centre**: one hill with five trails (green to black diamond) and no clock. Stop in the bottom clearing, or press B there, for a truck back to the top. It is built the first time you open it.
+
+## Moves, crashes and replay
+
+- **Weight:** hang back on steep ground. Neutral or forward with a handful of front brake and you go over the bars.
+- **Whips and spins:** a short push of the right stick in the air whips the bike. Keep it fully over and it spins: 180, 360 and on. Let go and it comes round to the nearest half turn. Landing sideways throws you.
+- **Backwards:** land a 180 and you roll tail first. Steering is reversed, slow to answer and wobbles with speed; a hard flick swings the bike back round.
+- **Damage report:** after a crash, a list of what got hurt.
+- **Replay:** "Watch replay" on the pause or finish screen plays the last 90 seconds. A plays and pauses, the left stick scrubs and sets speed, Y changes camera, the right stick orbits, B goes back.
 
 ## Controls
 
@@ -27,10 +36,10 @@ The game is designed around an Xbox controller. The keyboard works as a fallback
 | | Gamepad | Keyboard |
 |---|---|---|
 | Steer | Left stick | A D |
-| Shift weight | Left stick up / down | I K |
+| Lean forward / back | Left stick up / down | I K |
 | Sprint | RT | W |
 | Brake | LT (X or LB rear, RB front) | S (Shift or X rear) |
-| Back end | Right stick: push right and the rear goes left | Q E |
+| Whip, spin | Right stick: push right and the rear goes left | Q E |
 | Pump | Right stick up / down | Hold and release Space |
 | Bunny hop | Hold A to crouch, release | Hold Space to crouch, release |
 | Get back on | B | R |

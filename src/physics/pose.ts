@@ -49,7 +49,10 @@ export function riderPose(sim: BikeSim, crank: number, out: Vector3[]): void {
   out[J.foL].set(0.135, -CRANK * ca + 0.05, -CRANK * sa + 0.02);
   out[J.foR].set(-0.135, CRANK * ca + 0.05, CRANK * sa + 0.02);
   // Sprinting: up out of the saddle, forward over the cranks, weight over the pedal going down.
-  const hip = out[J.hip].set(-lean * 0.07 - sa * 0.04 * sprint, 0.65 + sink + (0.06 + 0.02 * Math.abs(sa)) * sprint, -0.15 + shift * 1.1 - 0.13 * crouch + 0.13 * sprint);
+  const hip = out[J.hip].set(-lean * 0.07 - sa * 0.04 * sprint, 0.65 + sink + (0.06 + 0.02 * Math.abs(sa)) * sprint - Math.max(0, -shift) * 0.3, -0.15 + shift * 1.1 - 0.13 * crouch + 0.13 * sprint);
+  // In the air the bike moves about under the rider, who stays more upright than it does.
+  const apart = sim.airborne ? -lean : 0;
+  hip.x += apart * 0.1;
   barCentre(sim, bar);
   axis.set(0, sim.spec.forkAxis.y, sim.spec.forkAxis.z);
   q.setFromAxisAngle(axis, sim.barAngle);
@@ -70,7 +73,7 @@ export function riderPose(sim: BikeSim, crank: number, out: Vector3[]): void {
   let beta = 0.7 + 0.35 * crouch - shift * 0.9 + 0.22 * sprint;
   const chest = out[J.chest];
   for (let i = 0; i < 8; i++) {
-    chest.set(hip.x - lean * 0.12 + sa * 0.015 * sprint, hip.y + BONE.spine * Math.cos(beta), hip.z + BONE.spine * Math.sin(beta));
+    chest.set(hip.x - lean * 0.12 + apart * 0.08 + sa * 0.015 * sprint, hip.y + BONE.spine * Math.cos(beta), hip.z + BONE.spine * Math.sin(beta));
     if (chest.distanceTo(bar) < 0.57) break;
     beta += 0.09;
   }

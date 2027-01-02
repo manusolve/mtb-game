@@ -192,6 +192,17 @@ section.card.actions { margin-top: 0; }
 #hud-toast small { display: block; margin-top: 2px; font-size: 16px; font-weight: 400; }
 #hud-crash { position: absolute; left: 50%; bottom: 90px; transform: translateX(-50%); display: flex; align-items: center; gap: 10px; padding: 14px 26px; background: var(--tile); border: 2px solid #e5483c; border-radius: 12px; font-size: 22px; font-weight: 700; white-space: nowrap; }
 #hud.crashed .hud-bl, #hud.crashed .hud-br { visibility: hidden; }
+#hud.free .hud-tl, #hud.free .hud-tr { visibility: hidden; }
+#hud.uplift .hud-bl, #hud.uplift .hud-br { visibility: hidden; }
+#damage { position: absolute; right: var(--edge); top: 30%; padding: 14px 20px; min-width: 230px; font-size: 17px; }
+#damage ul { margin: 8px 0 0; padding: 0; list-style: none; }
+#damage li { margin-top: 4px; }
+#damage .level2 { color: #f2c230; }
+#damage .level3 { color: #ff6b5e; font-weight: 700; }
+#replay { position: fixed; left: var(--edge); right: var(--edge); bottom: var(--edge); z-index: 8; padding: 14px 20px; }
+#replay p { margin: 8px 0 0; }
+#replay-bar { height: 8px; border-radius: 4px; background: rgba(255, 255, 255, 0.18); overflow: hidden; }
+#replay-bar i { display: block; height: 100%; background: #e5483c; }
 #countdown { position: fixed; inset: 0; z-index: 6; display: flex; align-items: center; justify-content: center; pointer-events: none; font-size: 128px; font-weight: 700; text-shadow: 0 2px 14px rgba(0, 0, 0, 0.5); }
 
 @media (max-height: 760px) {

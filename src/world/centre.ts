@@ -157,17 +157,38 @@ function uplift(): Track {
   });
 }
 
+/** Where trails cross or brush past, grade the later one in the list to meet the earlier. */
+function levelCrossings(tracks: Track[]): void {
+  const p = { x: 0, y: 0, z: 0, tx: 0, tz: 0 };
+  const L = { s: 0, t: 0, d: 0 };
+  tracks.forEach((b, i) => {
+    for (const a of tracks.slice(0, i)) {
+      let best: { s: number; d: number; to: number } | null = null;
+      for (let s = 0; s <= b.length; s += 0.5) {
+        b.pointAt(s, p);
+        const close = a.locate(p.x, p.z, L) && L.d < a.widthAt(L.s) + b.widthAt(s) + 1;
+        if (close && (!best || L.d < best.d)) best = { s, d: L.d, to: a.elevAt(L.s) };
+        else if (!close && best) {
+          b.grade(best.s, best.to - b.elevAt(best.s));
+          best = null;
+        }
+      }
+      // A stretch still close at the very end is a shared clearing, which is level already.
+    }
+  });
+}
+
 export function buildCentre(): Centre {
-  return {
-    trails: [
-      { name: 'Buttercup', difficulty: 'Green', grade: 'green', track: green() },
-      { name: 'Kingfisher', difficulty: 'Blue', grade: 'blue', track: blue() },
-      { name: 'Airmail', difficulty: 'Red jump line', grade: 'jump', track: jumps() },
-      { name: 'Fox Run', difficulty: 'Red', grade: 'red', track: flow() },
-      { name: 'Old Nick', difficulty: 'Black diamond', grade: 'black', track: black() },
-    ],
-    road: uplift(),
-    top: TOP,
-    bottom: BOTTOM,
-  };
+  const trails: CentreTrail[] = [
+    { name: 'Buttercup', difficulty: 'Green', grade: 'green', track: green() },
+    { name: 'Kingfisher', difficulty: 'Blue', grade: 'blue', track: blue() },
+    { name: 'Airmail', difficulty: 'Red jump line', grade: 'jump', track: jumps() },
+    { name: 'Fox Run', difficulty: 'Red', grade: 'red', track: flow() },
+    { name: 'Old Nick', difficulty: 'Black diamond', grade: 'black', track: black() },
+  ];
+  const road = uplift();
+  // The jump line is built to the inch, so everything else gives way to it.
+  const [buttercup, kingfisher, airmail, foxRun, oldNick] = trails.map((t) => t.track);
+  levelCrossings([airmail, foxRun, kingfisher, buttercup, oldNick, road]);
+  return { trails, road, top: TOP, bottom: BOTTOM };
 }

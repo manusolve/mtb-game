@@ -1,7 +1,8 @@
 import * as THREE from 'three';
 import type { Theme } from '../world/levels';
 import { clamp, fbm, rootField, smoothstep, stoneField, vnoise } from '../world/noise';
-import type { Track } from '../world/track';
+import type { Pad, Track } from '../world/track';
+import type { World } from '../world/world';
 import { groundTextures } from './textures';
 
 const CORRIDOR = 13;
@@ -101,7 +102,7 @@ function groundMaterial(theme: Theme, far: boolean): THREE.MeshStandardMaterial 
 export class Painter {
   private loc = { s: 0, t: 0, d: 0 };
   constructor(
-    private track: Track,
+    private world: World,
     private theme: Theme,
   ) {}
 
@@ -111,9 +112,10 @@ export class Painter {
   /** splat = dirt, litter, turf, rock. Returns a brightness multiplier. */
   at(x: number, z: number, ny: number, withTrail: boolean, w: number[]): number {
     const th = this.theme;
-    const track = this.track;
     const L = this.loc;
-    const near = track.locate(x, z, L);
+    const found = this.world.nearest(x, z, L);
+    const near = found >= 0;
+    const track = near ? this.world.tracks[found] : this.world.track;
     const forest = near ? track.forestAt(L.s) : this.theme.hillForest;
     this.shade = forest;
     const patch = 0.5 + 0.5 * fbm(x / 11, z / 11, 3, 21);
@@ -221,13 +223,47 @@ function gridIndex(rows: number, cols: number): Uint32Array {
 export class TerrainMeshes {
   readonly group = new THREE.Group();
 
-  constructor(track: Track, theme: Theme) {
-    const painter = new Painter(track, theme);
-    this.buildCorridor(track, painter, groundMaterial(theme, false));
-    this.buildFar(track, painter, groundMaterial(theme, true));
+  constructor(world: World) {
+    const theme = world.level.theme;
+    const painter = new Painter(world, theme);
+    const mat = groundMaterial(theme, false);
+    for (const track of world.tracks) this.buildCorridor(world, track, painter, mat);
+    for (const pad of this.pads(world)) this.buildClearing(world, pad, painter, mat);
+    this.buildFar(world, painter, groundMaterial(theme, true));
   }
 
-  private buildCorridor(track: Track, painter: Painter, mat: THREE.Material): void {
+  private pads(world: World): Pad[] {
+    return world.centre ? [world.centre.top, world.centre.bottom] : [];
+  }
+
+  /** The clearings have trails starting and ending inside them, so they get a fine mesh of their own. */
+  private buildClearing(world: World, pad: Pad, painter: Painter, mat: THREE.Material): void {
+    const step = 0.7;
+    const half = pad.r + 7;
+    const n = Math.round((2 * half) / step) + 1;
+    const g = makeGrid(n * n);
+    const w = [0, 0, 0, 0];
+    const nor = { x: 0, y: 1, z: 0 };
+    for (let iz = 0; iz < n; iz++) {
+      for (let ix = 0; ix < n; ix++) {
+        const x = pad.x - half + ix * step;
+        const z = pad.z - half + iz * step;
+        const i = iz * n + ix;
+        // The rim dips under the ground around it.
+        const rim = smoothstep(half - 2, half, Math.hypot(x - pad.x, z - pad.z));
+        world.normalAt(x, z, nor);
+        g.pos.set([x, world.heightAt(x, z) + 0.01 - rim * 0.8, z], i * 3);
+        g.nor.set([nor.x, nor.y, nor.z], i * 3);
+        const tone = painter.at(x, z, nor.y, true, w);
+        g.rgb.set([tone, painter.shade, 0], i * 3);
+        g.splat.set(w, i * 4);
+      }
+    }
+    this.group.add(toMesh(g, gridIndex(n, n), mat));
+  }
+
+  private buildCorridor(world: World, track: Track, painter: Painter, mat: THREE.Material): void {
+    const loc = { s: 0, t: 0, d: 0 };
     const offs = lateralOffsets();
     // A skirt column on each edge hides the seam with the far terrain.
     const W = offs.length + 2;
@@ -244,7 +280,13 @@ export class TerrainMeshes {
         const i = r * W + c;
         xs[i] = p.x + p.tz * t;
         zs[i] = p.z - p.tx * t;
-        ys[i] = track.heightAt(xs[i], zs[i]);
+        ys[i] = world.heightAt(xs[i], zs[i]);
+        // Corridors overlap; only the nearest trail's mesh may be on top, or they shimmer through each other.
+        if (world.centre) {
+          const owner = world.nearest(xs[i], zs[i], loc);
+          if (owner >= 0 && world.tracks[owner] !== track) ys[i] -= Math.abs(t) > track.widthAt(track.sMin + r * ROW_STEP) ? 0.3 : 0.04;
+        }
+        if (this.pads(world).some((p) => Math.hypot(xs[i] - p.x, zs[i] - p.z) < p.r + 5)) ys[i] -= 0.35;
       }
     }
     for (let r0 = 0; r0 < rows - 1; r0 += ROWS_PER_CHUNK) {
@@ -291,16 +333,19 @@ export class TerrainMeshes {
     }
   }
 
-  private buildFar(track: Track, painter: Painter, mat: THREE.Material): void {
+  private buildFar(world: World, painter: Painter, mat: THREE.Material): void {
+    const track = world.track;
     let minX = Infinity;
     let maxX = -Infinity;
     let minZ = Infinity;
     let maxZ = -Infinity;
-    for (let i = 0; i < track.n; i++) {
-      minX = Math.min(minX, track.px[i]);
-      maxX = Math.max(maxX, track.px[i]);
-      minZ = Math.min(minZ, track.pz[i]);
-      maxZ = Math.max(maxZ, track.pz[i]);
+    for (const t of world.tracks) {
+      for (let i = 0; i < t.n; i++) {
+        minX = Math.min(minX, t.px[i]);
+        maxX = Math.max(maxX, t.px[i]);
+        minZ = Math.min(minZ, t.pz[i]);
+        maxZ = Math.max(maxZ, t.pz[i]);
+      }
     }
     const axis = (lo: number, hi: number): number[] => {
       const out: number[] = [];
@@ -334,7 +379,10 @@ export class TerrainMeshes {
         const l = Math.hypot(dx, 2 * e, dz);
         let y = track.natural(x, z) - 0.06;
         // Tuck the coarse mesh under the detailed corridor.
-        if (track.locate(x, z, loc)) y -= 4 * (1 - smoothstep(8.5, 12, loc.d));
+        if (world.nearest(x, z, loc) >= 0) y -= 4 * (1 - smoothstep(8.5, 12, loc.d));
+        // Beyond the end of a trail there is no corridor to hide under.
+        const ground = world.centre ? this.pads(world).some((p) => Math.hypot(x - p.x, z - p.z) < p.r + 7) : false;
+        if (ground) y = track.natural(x, z) - 1.2;
         const n = iz * nx + ix;
         g.pos.set([x, y, z], n * 3);
         g.nor.set([-dx / l, (2 * e) / l, -dz / l], n * 3);

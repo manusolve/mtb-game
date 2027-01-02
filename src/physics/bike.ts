@@ -56,7 +56,7 @@ export function neutralControls(): Controls {
   return { steer: 0, lean: 0, pedal: 0, brakeFront: 0, brakeRear: 0, pump: 0, flick: 0 };
 }
 
-export type CrashReason = 'fall' | 'impact' | 'tree' | 'rock' | 'post' | 'out';
+export type CrashReason = 'fall' | 'impact' | 'otb' | 'sideways' | 'tree' | 'rock' | 'post' | 'out';
 
 export type SimEvent =
   | { type: 'takeoff' }
@@ -109,6 +109,18 @@ const PIVOT_CAP = 6;
 /** Bar angle (rad) shown for full stick: slow, and at speed. */
 const BAR_SLOW = 0.62;
 const BAR_FAST = 0.44;
+/** Yaw of a full whip held at the end of the stick (rad). */
+const WHIP_MAX = 1.52;
+/** Holding the stick this long at a full whip commits to a spin (s). */
+const SPIN_COMMIT = 0.12;
+const SPIN_RATE = 7.5;
+/** Touching down further than this out of line with travel, either way round, throws the rider (rad). */
+const SIDEWAYS = 1.05;
+/** Nose-down angle against the slope, back wheel up, from which there is no recovering (rad). */
+const OTB_ANGLE = 0.65;
+
+/** Angle wrapped to -PI..PI. */
+const wrap = (a: number): number => a - 2 * Math.PI * Math.round(a / (2 * Math.PI));
 const N_SAMPLES = 9;
 const SAMPLE_STEP = (17.5 * Math.PI) / 180;
 const SAMPLE_COS: number[] = [];
@@ -248,8 +260,17 @@ export class BikeSim {
   /** Total ground force in units of body weight. */
   gForce = 1;
   pedalling = false;
-  /** Yaw of the bike relative to its direction of travel (rad). */
+  /** Yaw of the bike relative to its direction of travel (rad). Keeps counting through spins. */
   whipAngle = 0;
+  /** Rolling backwards, tail first. */
+  fakie = false;
+  /** 0..1 how exposed the rider is to going over the bars: steep ground with the weight not back. */
+  exposure = 0;
+  private slopePitch = 0;
+  private spinHold = 0;
+  private spinAngle: number | null = null;
+  private airBase = 0;
+  private clock = 0;
   events: SimEvent[] = [];
 
   private steerIn = 0;
@@ -394,6 +415,9 @@ export class BikeSim {
     this.fuFilt = this.M * G;
     this.overload = 0;
     this.maxWhip = 0;
+    this.whipAngle = this.exposure = this.slopePitch = this.spinHold = this.clock = 0;
+    this.spinAngle = null;
+    this.fakie = false;
     this.speed = speed;
     this.events.length = 0;
   }
@@ -474,13 +498,18 @@ export class BikeSim {
 
     // --- Rider inputs -> actuators -------------------------------------------------------
     // Hands are unhurried at walking pace and quick at speed, and always ease into the new angle.
+    this.clock += dt;
     const pace = smoothstep(2, 9, this.speed);
-    const quick = (5.5 + 8 * pace) * this.agility;
-    const ease = (c.steer - this.steerIn) * (1 - Math.exp((-dt * this.agility) / (0.09 - 0.082 * pace)));
+    // Riding backwards everything answers late.
+    const clumsy = this.fakie ? 0.3 : 1;
+    const quick = (5.5 + 8 * pace) * this.agility * clumsy;
+    const ease = (c.steer - this.steerIn) * (1 - Math.exp((-dt * this.agility * clumsy) / (0.09 - 0.082 * pace)));
     this.steerIn += clamp(ease, -quick * dt, quick * dt);
     const brakeF = clamp(c.brakeFront, 0, 1);
     const brakeR = clamp(c.brakeRear, 0, 1);
-    const shiftTarget = clamp(c.lean, -1, 1) * 0.16 - 0.15 * brakeF + 0.05 * clamp(c.pedal, 0, 1);
+    const stick = clamp(c.lean, -1, 1);
+    // The hips can go a long way back off the saddle, but not so far forward.
+    const shiftTarget = clamp(stick * (stick < 0 ? 0.24 : 0.16) - 0.15 * brakeF + 0.05 * clamp(c.pedal, 0, 1), -0.3, 0.2);
     this.shift += (shiftTarget - this.shift) * (1 - Math.exp(-dt * 9));
 
     // Horizontal heading frame.
@@ -506,6 +535,17 @@ export class BikeSim {
     const speed = Math.hypot(this.vx, this.vy, this.vz);
     this.speed = speed;
     const load = this.loadFactor;
+    if (this.rear.grounded || this.front.grounded) {
+      if (vf < -1.2) this.fakie = true;
+      else if (vf > 0.3) this.fakie = false;
+      const w = this.front.grounded ? this.front : this.rear;
+      const slope = Math.atan2(-(w.nx * hx + w.nz * hz), Math.max(0.2, w.ny));
+      this.slopePitch += (slope - this.slopePitch) * (1 - Math.exp(-dt * 10));
+    }
+    // Weight back takes the danger out of a steep; sitting neutral or forward does not.
+    const steep = smoothstep(0.24, 0.48, -this.slopePitch);
+    this.exposure = this.fakie ? 0 : steep * clamp(0.6 + (stick > 0 ? 0.4 * stick : 1.0 * stick), 0, 1);
+    const wobble = this.fakie ? smoothstep(1, 9, -vf) : 0;
 
     // Steering: the rider asks for a path curvature, leans the bike towards the matching lean
     // angle, and the bars follow the curvature that keeps the current lean in balance.
@@ -554,17 +594,22 @@ export class BikeSim {
       const over = this.wy - kCmd * vf;
       if (over * kCmd > 0) steerTarget -= clamp(SWING_EASE * over, -0.4, 0.4) * load * (1 - smoothstep(5.5, 9, vf));
     }
+    // A trailing front wheel hunts from side to side, worse with speed.
+    steerTarget += wobble * 0.09 * (Math.sin(this.clock * 13) + 0.6 * Math.sin(this.clock * 7.3));
     steerTarget = clamp(steerTarget, -0.72, 0.72);
     this.steer += (steerTarget - this.steer) * (1 - Math.exp((-dt * this.agility) / 0.03));
     const barReach = BAR_SLOW + (BAR_FAST - BAR_SLOW) * smoothstep(3, 14, vf);
-    const barTarget = clamp(this.steer - this.steerIn * barReach, -0.72, 0.72);
+    // In a whip the bars are turned back against the swing.
+    const turnDown = this.flying ? clamp(c.flick, -1, 1) * 0.5 : 0;
+    const barTarget = clamp(this.steer - this.steerIn * barReach + turnDown, -0.72, 0.72);
     this.barAngle += (barTarget - this.barAngle) * (1 - Math.exp(-dt / 0.035));
 
     // Drivetrain and brakes.
     const pedal = clamp(c.pedal, 0, 1);
     const pitchUp = Math.asin(clamp(fy, -1, 1));
     let drive = 0;
-    if (pedal > 0.02) {
+    // The freewheel gives nothing going backwards.
+    if (pedal > 0.02 && !this.fakie) {
       drive = Math.min((1300 * pedal) / Math.max(vf, 0.5), 500 * pedal);
       drive *= 1 - smoothstep(15, 19, vf);
       // Ease off as the front wheel lifts rather than looping out.
@@ -581,7 +626,9 @@ export class BikeSim {
     // The rider eases off the front brake as the rear wheel goes light, sooner in a corner, where the
     // rear needs weight on it to follow the front round.
     const otb = this.rear.grounded || !this.front.grounded ? smoothstep(15 + 130 * cornering, 170 + 330 * cornering, this.rear.load) : 0.15;
-    const brakeTqF = Math.min(brakeF * 335 * (this.front.grounded ? otb : 1), this.gripTorque(this.front, hold));
+    // On a steep with the weight forward there is no saving a handful of front brake.
+    const ease2 = otb + (1 - otb) * smoothstep(0.1, 0.55, this.exposure);
+    const brakeTqF = Math.min(brakeF * 335 * (this.front.grounded ? ease2 : 1), this.gripTorque(this.front, hold));
     const brakeTqR = brakeR > 0.9 ? brakeR * 200 : Math.min(brakeR * 200, this.gripTorque(this.rear, hold));
 
     this.Fx = this.Fy = this.Fz = 0;
@@ -645,12 +692,19 @@ export class BikeSim {
     let tRoll = -clamp(5800 * ag * (leanTarget - lean) + 800 * Math.sqrt(ag) * wRoll, -690 * ag, 690 * ag) * load;
     let tYaw = flick * 280 * load;
     let tPitch = leanIn * 260 * load;
+    if (this.fakie) {
+      // Nothing settles going backwards: the bike rocks under the rider. A hard flick swings it back round.
+      tRoll = tRoll * 0.65 + 130 * wobble * Math.sin(this.clock * 5.3) * load;
+      if (Math.abs(flick) > 0.8) tYaw += flick * 420 * load;
+    }
+    // Front wheel slamming into something on a steep, weight forward: the back keeps coming.
+    if (this.exposure > 0 && this.front.grounded) tPitch += 900 * this.exposure * smoothstep(0.75, 1, this.front.x / this.front.sus.travel) * load;
     // Lean about the tyres, not the rider's middle: rolling about the centre of mass alone would
     // swing both tyres outwards. The body moves inwards instead, by no more than grip allows.
-    if (tRoll !== 0 && vf > 1) {
+    if (tRoll !== 0 && Math.abs(vf) > 1) {
       const height = this.spec.bb + comY;
       const cap = PIVOT_CAP * this.feelMu * totalN;
-      const side = clamp((this.M * height * tRoll) / this.iRoll, -cap, cap) * smoothstep(1, 3, vf);
+      const side = clamp((this.M * height * tRoll) / this.iRoll, -cap, cap) * smoothstep(1, 3, Math.abs(vf));
       this.Fx -= lx * side;
       this.Fz -= lz * side;
     }
@@ -663,41 +717,86 @@ export class BikeSim {
     {
       const one = this.rear.grounded !== this.front.grounded;
       const w = this.rear.grounded ? this.rear : this.front;
-      if (one && vf > 1 && hop === 0) {
+      if (one && Math.abs(vf) > 1 && hop === 0) {
         const slopePitch = Math.atan2(-(w.nx * hx + w.nz * hz), Math.max(0.2, w.ny));
-        const gain = (1 - Math.abs(leanIn)) * Math.min(1, load * 3);
+        // Hanging off the back on a steep, the rider can still hold it; over the front they can't.
+        const hold = leanIn < 0 ? Math.max(1 + leanIn, smoothstep(0.24, 0.48, -slopePitch)) : 1 - leanIn;
+        const gain = hold * Math.min(1, load * 3) * (1 - 0.9 * this.exposure);
         tPitch -= (clamp(900 * (slopePitch - pitchUp), -380, 380) + clamp(260 * wPitch, -650, 650)) * gain;
       }
     }
 
-    // In the air: body english. Whip with the flick stick, tuck/extend to pitch, and
+    // In the air: body english. Whip and spin with the flick stick, tuck/extend to pitch, and
     // by default follow the arc of the jump and straighten up for landing.
     const vh = Math.hypot(this.vx, this.vz);
-    let whip = 0;
-    if (vh > 1.5) whip = Math.atan2(this.vz * hx - this.vx * hz, this.vx * hx + this.vz * hz);
+    const grounded = this.rear.grounded || this.front.grounded;
+    let raw = 0;
+    if (vh > 1.5) raw = Math.atan2(this.vz * hx - this.vx * hz, this.vx * hx + this.vz * hz);
+    // Counted on past half a turn in the air, so a spin reads as one.
+    const whip = vh <= 1.5 ? 0 : grounded ? wrap(raw) : this.whipAngle + wrap(raw - this.whipAngle);
     this.whipAngle = whip;
+    const slip = wrap(raw - (this.fakie ? Math.PI : 0));
     // On the ground an unasked-for slide is caught with hips and bars. Flicking or yanking the rear
     // brake is asking for it.
-    if (vh > 2 && brakeR <= 0.9) {
-      const loose = whip - clamp(whip, -0.06, 0.06);
-      tYaw -= clamp(1500 * loose + (loose !== 0 ? 90 * wYaw : 0), -260, 260) * load * (1 - Math.min(1, Math.abs(flick) * 2));
+    if (vh > 2 && brakeR <= 0.9 && grounded) {
+      const loose = slip - clamp(slip, -0.06, 0.06);
+      const catchIt = this.fakie ? 0.45 : 1;
+      tYaw -= catchIt * clamp(1500 * loose + (loose !== 0 ? 90 * wYaw : 0), -260, 260) * load * (1 - Math.min(1, Math.abs(flick) * 2));
+    }
+    // Which way round the bike left the ground: 0 nose first, a half turn if already backwards.
+    const base = Math.PI * Math.round((this.flying ? this.airBase : whip) / Math.PI);
+    if (!this.flying) {
+      this.airBase = base;
+      this.spinHold = 0;
+      this.spinAngle = null;
     }
     if (air > 0.01) {
       // Air help: firmer hands and hips, and less of the rider's own pitch input.
       const help = this.airHelp ? 1.8 : 1;
-      const whipTarget = flick * 1.25;
-      tYaw += (clamp(640 * help * (whipTarget - whip), -240 * help, 240 * help) - clamp(112 * wYaw, -360, 360)) * air * (vh > 1.5 ? 1 : 0);
-      const rollTarget = this.airHelp ? -0.45 * flick - 0.1 * this.steerIn : -0.45 * flick - 0.3 * this.steerIn;
+      const rel = whip - base;
+      let target = base + flick * WHIP_MAX;
+      const full = Math.abs(flick) > 0.9;
+      if (this.flying && full && rel * flick > 1.25) this.spinHold += dt;
+      if (this.spinHold > SPIN_COMMIT) {
+        if (full) {
+          this.spinAngle = (this.spinAngle ?? whip) + Math.sign(flick) * SPIN_RATE * dt;
+          // No further ahead of the bike than it can follow.
+          this.spinAngle = clamp(this.spinAngle, whip - 1.2, whip + 1.2);
+          target = this.spinAngle;
+        } else {
+          // Let go and the rider brings it round to the nearest straight, either way up the trail.
+          this.spinAngle = null;
+          target = Math.PI * Math.round(whip / Math.PI);
+        }
+      }
+      const spinning = this.spinHold > SPIN_COMMIT;
+      if (vh > 1.5) {
+        // Holding a line or a whip is a spring; a spin is driven round at a set rate.
+        // Asked for, a whip is thrown far harder than the bike is held straight; coming back is damped more.
+        const out = Math.abs(target - base) > 0.1;
+        const back = Math.abs(rel) > 0.3;
+        const stiff = out ? 1600 : back ? 900 : 640;
+        const limit = (out ? 320 : back ? 300 : 240) * help;
+        const damp = out ? 180 : back ? 170 : 112;
+        const torque = spinning
+          ? clamp((clamp((target - whip) * 9, -8, 8) + (this.spinAngle === null ? 0 : Math.sign(flick) * 2) - wYaw) * this.iYaw * 16, -300 * help, 300 * help)
+          : clamp(stiff * help * (target - whip), -limit, limit) - clamp(damp * wYaw, -360, 360);
+        tYaw += torque * air;
+      }
+      // A whip lays the bike over flat; a spin stays upright.
+      const table = spinning ? 0.1 : this.airHelp ? 0.55 : 0.85;
+      const rollTarget = -table * flick - (this.airHelp ? 0.1 : 0.3) * this.steerIn;
       // Steadying a roll is stronger than starting one, or a wheel leaving the ground mid-lean would tip the bike over.
       tRoll -= (clamp(470 * help * (rollTarget - lean), -130 * help, 130 * help) + clamp(135 * wRoll, -420, 420)) * air;
       const arc = vh > 1.5 ? Math.atan2(this.vy, vh) : pitchUp;
       // Follow the arc at first, then match the ground being landed on, rear wheel a touch early.
       this.spotLanding(dt);
       const ready = this.landIn < 0.6 ? 1 - smoothstep(0.2, 0.6, this.landIn) : 0;
-      const level = clamp(arc * 0.85, -0.75, 0.6) * (1 - ready) + clamp(this.landPitch + 0.05, -0.85, 0.5) * ready;
+      const way = vh > 1.5 ? Math.cos(whip) : 1;
+      const level = (clamp(arc * 0.85, -0.75, 0.6) * (1 - ready) + clamp(this.landPitch + 0.05, -0.85, 0.5) * ready) * way;
       const pitchTarget = level - leanIn * (this.airHelp ? 0.25 : 0.5);
       tPitch -= (clamp(750 * help * (pitchTarget - pitchUp), -220 * help, 220 * help) + clamp(240 * wPitch, -600, 600)) * air;
-      if (Math.abs(whip) > this.maxWhip) this.maxWhip = Math.abs(whip);
+      if (Math.abs(rel) > this.maxWhip) this.maxWhip = Math.abs(rel);
     }
     this.Tx += lx * tPitch + ux * tYaw + fx * tRoll;
     this.Ty += ly * tPitch + uy * tYaw + fy * tRoll;
@@ -716,6 +815,7 @@ export class BikeSim {
     const bothOff = !this.rear.grounded && !this.front.grounded;
     this.settle = Math.max(0, this.settle - dt);
     this.measureJump(dt, bothOff, whip);
+    if (this.crashed) return;
     this.airborne = this.flying;
 
     this.checkCrash(dt, totalN);
@@ -744,12 +844,17 @@ export class BikeSim {
       this.airTime += dt;
       if (!this.flying && this.airTime > 0.12) {
         this.flying = true;
-        this.maxWhip = Math.abs(whip);
+        this.maxWhip = Math.abs(whip - this.airBase);
         this.events.push({ type: 'takeoff' });
       }
       return;
     }
     if (this.flying) {
+      const off = Math.abs(wrap(whip));
+      if (Math.min(off, Math.PI - off) > SIDEWAYS * (this.airHelp ? 1.2 : 1) && Math.hypot(this.vx, this.vz) > 4) {
+        this.crash('sideways');
+        return;
+      }
       const n = rear.grounded ? rear : this.front;
       const closing = Math.max(0, -(this.vx * n.nx + this.vy * n.ny + this.vz * n.nz));
       this.pending = { impact: closing, airTime: this.airTime, whip: this.maxWhip, wait: 0 };
@@ -1158,6 +1263,13 @@ export class BikeSim {
       this.crash('fall');
       return;
     }
+    // Going over: only a steep makes it hopeless this early; otherwise a nose-heavy landing can be saved.
+    const nose = Math.asin(clamp(this.fy, -1, 1)) - this.slopePitch;
+    const lowNose = nose < (this.exposure > 0.2 ? -OTB_ANGLE : -1.1);
+    if (lowNose && this.front.grounded && !this.rear.grounded && this.vx * this.fx + this.vz * this.fz > 0.5) {
+      this.crash('otb');
+      return;
+    }
     for (const [bx, by, bz, onRider] of BODY_POINTS) {
       this.toWorld(bx, by + (onRider ? this.s : 0), bz, p);
       if (p.y < t.heightAt(p.x, p.z) - 0.02) {
@@ -1361,6 +1473,23 @@ export class BikeSim {
     this.speed = Math.hypot(this.vx, this.vy, this.vz);
     this.gForce = 0;
     this.loadFactor = 0;
-    this.ragdoll.step(dt, t);
+    this.ragdoll.step(dt, t, this);
+  }
+
+  /** The ragdoll has landed on the wreck: let it give a little. */
+  shove(at: Vector3, push: Vector3): void {
+    this.px += push.x * 0.3;
+    this.py += push.y * 0.3;
+    this.pz += push.z * 0.3;
+    // No velocity from the correction itself beyond a nudge, or the two bat each other about.
+    this.vx += push.x * 0.6;
+    this.vy += push.y * 0.6;
+    this.vz += push.z * 0.6;
+    const rx = at.x - this.px;
+    const ry = at.y - this.py;
+    const rz = at.z - this.pz;
+    this.wx += (ry * push.z - rz * push.y) * 0.8;
+    this.wy += (rz * push.x - rx * push.z) * 0.8;
+    this.wz += (rx * push.y - ry * push.x) * 0.8;
   }
 }

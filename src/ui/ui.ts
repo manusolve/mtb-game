@@ -54,7 +54,7 @@ export class Ui {
   onLevelFocus: (index: number) => void = () => undefined;
   onLevelStart: (index: number) => void = () => undefined;
   onPage: (p: Page) => void = () => undefined;
-  onAction: (act: 'resume' | 'restart' | 'menu' | 'next') => void = () => undefined;
+  onAction: (act: 'resume' | 'restart' | 'menu' | 'next' | 'replay') => void = () => undefined;
   onNavigate: () => void = () => undefined;
   onSettings: () => void = () => undefined;
 
@@ -112,7 +112,7 @@ export class Ui {
       button.addEventListener('click', () => this.setLevel(i));
       button.addEventListener('dblclick', () => this.onLevelStart(i));
       host.append(button);
-      return { button, meta, info: `${lv.difficulty}. ${Math.round(info[i].length)} m long, ${Math.round(info[i].drop)} m down` };
+      return { button, meta, info: info[i] ? `${lv.difficulty}. ${Math.round(info[i].length)} m long, ${Math.round(info[i].drop)} m down` : `${lv.difficulty}. Free riding, no clock` };
     });
   }
 
@@ -167,6 +167,45 @@ export class Ui {
     $('loading-text').textContent = t;
   }
 
+  loading(t: string): void {
+    this.setLoadingText(t);
+    this.show('loading');
+  }
+
+  /** The crash report; null takes it away. */
+  damage(list: { part: string; harm: string; level: number }[] | null): void {
+    const box = $('damage');
+    box.classList.toggle('hidden', !list);
+    if (!list) return;
+    const key = JSON.stringify(list);
+    if (box.dataset.key === key) return;
+    box.dataset.key = key;
+    const rows = list.length ? list.map((x) => el('li', `level${x.level}`, `${x.part}: ${x.harm}`)) : [el('li', '', 'Shaken, nothing broken')];
+    $('damage-list').replaceChildren(...rows);
+  }
+
+  /** Riding readouts mean nothing from the back of a truck. */
+  uplift(on: boolean): void {
+    $('hud').classList.toggle('uplift', on);
+  }
+
+  showReplay(on: boolean): void {
+    if (on) this.show('none');
+    $('replay').classList.toggle('hidden', !on);
+    $('hud').style.visibility = on ? 'hidden' : '';
+  }
+
+  replay(t: number, end: number, rate: number, view: string): void {
+    ($('replay-bar').firstElementChild as HTMLElement).style.width = `${(100 * t) / (end || 1)}%`;
+    $('replay-info').textContent = `${formatTime(t)} / ${formatTime(end)}. ${rate ? `${rate}× speed` : 'Paused'}. ${view} camera`;
+  }
+
+  /** Back from a replay to the results already on screen. */
+  showFinishAgain(): void {
+    this.show('finish');
+    this.setFocus(this.reachable()[0] ?? null);
+  }
+
   showMenu(level: number): void {
     this.show('menu');
     $('hud').classList.add('hidden');
@@ -174,7 +213,7 @@ export class Ui {
     this.trails.forEach((t, i) => {
       const rec = loadRecord(this.levels[i].id);
       const medal = rec ? medalFor(this.levels[i], rec.best) : null;
-      t.meta.textContent = `${t.info}. ${rec ? `Your best ${formatTime(rec.best)}${medal ? `, ${medal}` : ''}` : `Gold is ${formatTime(this.levels[i].medals[0])}`}`;
+      t.meta.textContent = this.levels[i].centre ? t.info : `${t.info}. ${rec ? `Your best ${formatTime(rec.best)}${medal ? `, ${medal}` : ''}` : `Gold is ${formatTime(this.levels[i].medals[0])}`}`;
     });
     this.setLevel(level);
     this.openPage('ride');
@@ -182,7 +221,10 @@ export class Ui {
 
   showRide(level: LevelDef): void {
     this.show('none');
-    $('hud').classList.remove('hidden', 'crashed');
+    $('hud').classList.remove('hidden', 'crashed', 'uplift');
+    // No clock to show when free riding.
+    $('hud').classList.toggle('free', !!level.centre);
+    $('replay').classList.add('hidden');
     $('hud-crash').classList.add('hidden');
     const rec = loadRecord(level.id);
     const best = $('hud-best');

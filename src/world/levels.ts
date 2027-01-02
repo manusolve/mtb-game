@@ -530,7 +530,7 @@ export const CENTRE: LevelDef = {
   name: 'Trail Centre',
   difficulty: 'Every grade',
   grade: 'centre',
-  description: 'One hill, five trails and no clock. Pick any way down, then put your bike on the truck for a lift back up. Ride alone, or host a world and share the code.',
+  description: 'One hill, five trails and no clock. Pick any way down, then stop in the bottom clearing and the truck takes you back up.',
   medals: [0, 0, 0],
   seed: 7,
   theme: {

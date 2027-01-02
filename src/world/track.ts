@@ -810,6 +810,17 @@ export class Track {
     return h;
   }
 
+  /** Ease the tread up or down by `dy` around `at`, fading out over `span`: how two trails are made to meet. */
+  grade(at: number, dy: number, span = 16): void {
+    const j0 = Math.max(0, Math.ceil((at - span - this.sMin) / ES));
+    const j1 = Math.min(this.elev.length - 1, Math.floor((at + span - this.sMin) / ES));
+    for (let j = j0; j <= j1; j++) {
+      const u = Math.abs(this.sMin + j * ES - at) / span;
+      // Level over the crossing itself, then eased away.
+      this.elev[j] += dy * (1 - smoothstep(0.2, 1, u));
+    }
+  }
+
   /** Small humps on the hillside away from the tread; they fade out before the coarse far terrain begins. */
   detail(x: number, z: number, d: number): number {
     const T = this.terrain;
