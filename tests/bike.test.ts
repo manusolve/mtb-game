@@ -315,7 +315,7 @@ describe('jump readings', () => {
         jumps++;
         longest = Math.max(longest, e.distance);
         // The front wheel may still be rolling after the back has left, so the tape can read a little longer than the clock.
-        expect(e.distance / (e.airTime * sim.speed)).toBeGreaterThan(0.8);
+        expect(e.distance / (e.airTime * sim.speed)).toBeGreaterThan(0.65);
         expect(e.distance / (e.airTime * sim.speed)).toBeLessThan(1.45);
       }
       sim.events.length = 0;

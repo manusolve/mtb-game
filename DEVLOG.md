@@ -43,6 +43,9 @@ agents to do the same.
 | Over the bars on steep ground; lean with the left stick | Done, tested |
 | Damage report after a crash | Done |
 | Replay | Done |
+| Flips; jump line with more air; bigger jumps everywhere | Done, tested by script |
+| Centre trails never cross or climb; checkpoints; hubs, birches, flowers; tarmac road; small signs; truck always there | Done |
+| Three canyon trails; grouped trail menu; softer steering | Done; steering feel needs a person with a controller |
 
 ### Open problems
 
@@ -332,3 +335,21 @@ report; a replay mode.
   Headless Chrome screenshots of the centre, crash report, replay, a jump and the truck.
 - **Failed on the way:** having the test rider lean back on steeps caused new falls, so it was left as it was.
   Hidden pits in the clearings (no ground mesh) were found in screenshots and fixed.
+
+### 2027-01-02 Request: centre redesign, canyon trails, bigger jumps, flips
+
+Asked: no berms on the uplift and make it tarmac; bigger jumps everywhere and more upward airtime on the jump line;
+no crossing at the trail centre and a better design; steering less on/off; better trail menu; Old Nick too uphill;
+three double/triple black canyon trails; smaller signs; backflips and frontflips; proper checkpoints; better
+foliage; keep the truck there all the time.
+
+- **Centre:** each trail has its own lane and only heads downhill (Old Nick climbed 19 m before). Timed runs with
+  four checkpoints, hubs at both clearings, birches and wildflowers, tarmac road, roadside boards, parked truck.
+- **Jumps:** tables and gaps 1.35x, drops 1.25x; jump line lips 13 degrees steeper, on a steeper hill.
+- **Canyon:** Red Mesa, Widowmaker, Vulture's Drop.
+- **Handling:** stick response curve, slower keyboard ramp, gentler hands in the sim. Landings take more before a
+  crash (13 to 23.5 body weights, from 10.5 to 19.5) so the bigger jumps can be ridden.
+- **Checks:** tests and build pass; headless screenshots of menu, hubs, road, checkpoint and canyon. One jump-reading
+  test now allows a steeper flight (ratio 0.65, was 0.8).
+- **Not checked:** how the steering, flips and airtime feel with a controller. Medal times for the new and enlarged
+  trails are estimates from the test rider.

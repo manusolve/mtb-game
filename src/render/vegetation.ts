@@ -192,6 +192,53 @@ function pine(rnd: Rnd): TreeModel {
   return { wood: mergeGeometries(wood)!, leaves, height: H + 0.4, width: 6.8 };
 }
 
+/** Slender white trunk and an open, rounded crown of small leaves. */
+function birch(rnd: Rnd): TreeModel {
+  const H = 11;
+  const parts: THREE.BufferGeometry[] = [];
+  for (let i = 0; i < 90; i++) {
+    // Clumps through an egg-shaped crown, denser towards the outside.
+    const a = rnd() * Math.PI * 2;
+    const up = rnd() * 2 - 1;
+    const r = Math.sqrt(1 - up * up) * 2.5 * (0.45 + 0.55 * Math.sqrt(rnd()));
+    const l = 0.9 + rnd() * 0.7;
+    const g = bough(l, l, 0.15, 0.85 + rnd() * 0.3);
+    g.rotateZ((rnd() - 0.5) * 2);
+    g.rotateX((rnd() - 0.5) * 1.2);
+    g.rotateY(a);
+    g.translate(Math.sin(a) * r * 0.75, H * 0.68 + up * 3.1, Math.cos(a) * r * 0.75);
+    parts.push(g);
+  }
+  const leaves = mergeGeometries(parts)!;
+  setOutwardNormals(leaves, 0.8);
+  return { wood: trunkGeometry(H * 0.85, 0.13, 7), leaves, height: H + 0.4, width: 6 };
+}
+
+/** A few small blooms on stalks. */
+function flowerTuft(rnd: Rnd): THREE.BufferGeometry {
+  const parts: THREE.BufferGeometry[] = [];
+  const paint = (g: THREE.BufferGeometry, r: number, gr: number, b: number): THREE.BufferGeometry => {
+    const n = g.getAttribute('position').count;
+    const col = new Float32Array(n * 3);
+    for (let i = 0; i < n; i++) col.set([r, gr, b], i * 3);
+    g.setAttribute('color', new THREE.BufferAttribute(col, 3));
+    return g;
+  };
+  for (let i = 0; i < 7; i++) {
+    const x = (rnd() - 0.5) * 0.5;
+    const z = (rnd() - 0.5) * 0.5;
+    const h = 0.12 + rnd() * 0.22;
+    const stalk = new THREE.PlaneGeometry(0.008, h);
+    stalk.translate(x, h / 2, z);
+    parts.push(paint(stalk, 0.12, 0.22, 0.06));
+    const head = new THREE.CircleGeometry(0.022 + rnd() * 0.016, 6);
+    head.rotateX(-Math.PI / 2 + (rnd() - 0.5) * 0.6);
+    head.translate(x, h, z);
+    parts.push(paint(head, 1, 1, 1));
+  }
+  return mergeGeometries(parts)!;
+}
+
 /** Render a tree side-on into a texture for use at a distance. */
 function bakeImpostor(renderer: THREE.WebGLRenderer, model: TreeModel, leafMap: THREE.Texture): THREE.Texture {
   const rt = new THREE.WebGLRenderTarget(256, 512, { type: THREE.HalfFloatType, generateMipmaps: true, minFilter: THREE.LinearMipmapLinearFilter, magFilter: THREE.LinearFilter });
@@ -244,6 +291,7 @@ interface Cull {
 
 const TREE_BUCKET = 36;
 const GRASS_BUCKET = 18;
+const BLOOMS = [0xf6f3e8, 0xf4cf3a, 0x9b6fd0, 0xe88aa8, 0x6f8fe0];
 
 /** Forest, ferns and grass, with distance-based detail switching. */
 export class Vegetation {
@@ -259,10 +307,13 @@ export class Vegetation {
 
   private buildTrees(renderer: THREE.WebGLRenderer, world: World, theme: Theme): void {
     const leafMap = boughTexture();
-    const models = [spruce(mulberry32(7)), pine(mulberry32(8))];
-    const leafMat = foliageMaterial(leafMap, 0.05, 0.5);
+    const broadLeaf = leafTexture();
+    const models = [spruce(mulberry32(7)), pine(mulberry32(8)), birch(mulberry32(9))];
+    const maps = [leafMap, leafMap, broadLeaf];
+    const leafMats = [foliageMaterial(leafMap, 0.05, 0.5), foliageMaterial(broadLeaf, 0.08, 0.45)];
     const woodMat = new THREE.MeshStandardMaterial({ map: groundTextures().bark, roughness: 0.95, color: 0xa89a8c });
-    const far = models.map((m) => ({ geo: impostorGeometry(m), mat: foliageMaterial(bakeImpostor(renderer, m, leafMap), 0, 0.4, true) }));
+    const birchBark = new THREE.MeshStandardMaterial({ map: groundTextures().bark, roughness: 0.8, color: 0xe8e4da, emissive: 0x2a2a28 });
+    const far = models.map((m, i) => ({ geo: impostorGeometry(m), mat: foliageMaterial(bakeImpostor(renderer, m, maps[i]), 0, 0.4, true) }));
 
     const a = new THREE.Color(theme.foliage[0]);
     const b = new THREE.Color(theme.foliage[1]);
@@ -302,8 +353,8 @@ export class Vegetation {
         const imp = instanced(far[sp].geo, far[sp].mat, list, true);
         if (!near) return;
         lod.far.push(imp);
-        const leaves = instanced(model.leaves, leafMat, list, true);
-        const wood = instanced(model.wood, woodMat, list, false);
+        const leaves = instanced(model.leaves, leafMats[sp === 2 ? 1 : 0], list, true);
+        const wood = instanced(model.wood, sp === 2 ? birchBark : woodMat, list, false);
         for (const o of [leaves, wood]) {
           o.castShadow = o.receiveShadow = true;
           lod.near.push(o);
@@ -339,6 +390,8 @@ export class Vegetation {
     };
     const tuft = mergeGeometries([0, 1, 2].map((i) => card(0.95, 0.42, 0.12, (i * Math.PI) / 3)))!;
     const fern = mergeGeometries(Array.from({ length: 8 }, (_, i) => card(0.34, 0.85, 0.75 + (i % 3) * 0.14, (i / 8) * Math.PI * 2)))!;
+    const bloom = flowerTuft(mulberry32(17));
+    const bloomMat = new THREE.MeshStandardMaterial({ vertexColors: true, side: THREE.DoubleSide, roughness: 0.8 });
     const grassMat = foliageMaterial(grassTexture(), 0.09, 0.3);
     const fernMat = foliageMaterial(fernTexture(), 0.03, 0.4);
     const bush = mergeGeometries([
@@ -372,6 +425,7 @@ export class Vegetation {
     for (const track of world.tracks) for (let s0 = track.sMin; s0 < track.sMax - 1; s0 += GRASS_BUCKET) {
       const grass: Item[] = [];
       const ferns: Item[] = [];
+      const flowers: Item[] = [];
       const bushes: Item[] = [];
       const thicket: Item[] = [];
       for (let i = 0; i < 2300 * dense; i++) {
@@ -389,13 +443,17 @@ export class Vegetation {
         if (rnd() < w[2] * 1.7 - 0.08) {
           const edge = Math.min(1, 0.45 + (Math.abs(t) - hw) * 0.4);
           grass.push(item(x, y, z, (0.6 + rnd() * 0.75) * edge, tint.clone().lerp(dry, rnd() * rnd() * 0.8).multiplyScalar(0.75 + rnd() * 0.45)));
+          // Wildflowers in drifts through the more open grass.
+          const drift = vnoise(x / 9, z / 9, 141);
+          if (!theme.desert && drift > 0.15 && rnd() < 0.3) flowers.push(item(x, y, z, 0.7 + rnd() * 0.6, new THREE.Color(BLOOMS[Math.floor(Math.abs(vnoise(x / 23, z / 23, 142)) * 12) % BLOOMS.length])));
         } else if (i % 4 === 0 && track.forestAt(s) > 0.35 && Math.abs(t) > hw + 0.8 && rnd() < theme.grassiness * 0.9) {
           ferns.push(item(x, y, z, 0.65 + rnd() * 0.8, new THREE.Color().setScalar(0.75 + rnd() * 0.4)));
         }
       }
       // Bushes: low ones hugging the trail, a deep thicket behind them.
-      for (let i = 0; i < 330 * dense; i++) {
-        const close = i < 120 * dense;
+      const bushy = world.level.theme.desert ? 0.12 : 1;
+      for (let i = 0; i < 330 * dense * bushy; i++) {
+        const close = i < 120 * dense * bushy;
         const s = s0 + rnd() * GRASS_BUCKET;
         const hw = track.widthAt(s);
         const out = close ? 0.9 + rnd() * 5 : 4.5 + rnd() ** 1.4 * 34;
@@ -415,6 +473,7 @@ export class Vegetation {
       for (const [list, geo, mat, range] of [
         [grass, tuft, grassMat, 70],
         [ferns, fern, fernMat, 90],
+        [flowers, bloom, bloomMat, 55],
         [bushes, bush, bushMat, 90],
         [thicket, bush, bushMat, 150],
       ] as const) {

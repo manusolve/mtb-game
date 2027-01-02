@@ -15,7 +15,7 @@ const CARD_W = 292;
 const CALLOUTS: Callout[] = [
   { side: 'left', y: 60, to: [486, 132], name: 'LT', does: 'Brake' },
   { side: 'left', y: 142, to: [470, 180], name: 'LB', does: 'Rear brake only (skid)' },
-  { side: 'left', y: 224, to: [452, 262], name: 'Left stick', does: 'Steer. Up / down: lean fwd / back' },
+  { side: 'left', y: 224, to: [452, 262], name: 'Left stick', does: 'Steer. Up / down: lean, flips' },
   { side: 'left', y: 306, to: [554, 262], name: 'View', does: 'Restart run' },
   { side: 'left', y: 388, to: [512, 338], name: 'D-pad', does: 'Move in menus' },
   { side: 'right', y: 60, to: [714, 132], name: 'RT', does: 'Sprint' },

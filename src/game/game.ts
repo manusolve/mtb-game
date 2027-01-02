@@ -16,7 +16,7 @@ import { TerrainMeshes } from '../render/terrain';
 import { buildTruck } from '../render/truck';
 import { Vegetation, windTime } from '../render/vegetation';
 import { GaragePanel } from '../ui/garagePanel';
-import { type LevelRecord, loadBikeId, loadBuild, loadRecord, saveRecord } from '../ui/records';
+import { type LevelRecord, formatTime, loadBikeId, loadBuild, loadRecord, saveRecord } from '../ui/records';
 import { Ui } from '../ui/ui';
 import type { Centre } from '../world/centre';
 import { LEVELS, WORLDS } from '../world/levels';
@@ -24,6 +24,7 @@ import { World } from '../world/world';
 import { feet, loadSettings, saveSettings, VIEWS } from '../ui/settings';
 import { pumpHelp, steerHelp } from './assists';
 import { CrashCam } from './crashCam';
+import { type RunEvent, TrailRun } from './trailRun';
 import { Recorder } from './replay';
 
 const DT = 1 / 240;
@@ -34,7 +35,7 @@ const SHADOW = 58;
 type State = 'loading' | 'menu' | 'countdown' | 'riding' | 'finished' | 'uplift' | 'replay';
 
 const REPLAY_VIEWS = ['Chase', 'Side', 'Trackside', 'Orbit'] as const;
-const WHY = { fall: 'Went down', impact: 'Landed too hard', otb: 'Over the bars', sideways: 'Landed sideways', tree: 'Hit a tree', rock: 'Hit a rock', post: 'Hit a post', out: 'Off the trail' };
+const WHY = { fall: 'Went down', impact: 'Landed too hard', otb: 'Over the bars', sideways: 'Landed sideways', tree: 'Hit a tree', rock: 'Hit a rock', post: 'Hit a post', truck: 'Hit the truck', out: 'Off the trail' };
 /** How fast the truck climbs the road (m/s). */
 const TRUCK_SPEED = 28;
 
@@ -125,7 +126,7 @@ export class Game {  private renderer: THREE.WebGLRenderer;
   private replay = { t: 0, playing: true, rate: 1, view: 0, from: 'riding' as 'riding' | 'countdown' | 'finished', crashed: false, angle: 0 };
   private trackside = new THREE.Vector3();
   // Trail centre.
-  private trail = -1;
+  private run = new TrailRun();
   private waiting = 0;
   private truck = buildTruck();
   private upliftS = 0;
@@ -279,8 +280,17 @@ export class Game {  private renderer: THREE.WebGLRenderer;
     this.sun.intensity = th.sunIntensity;
     this.sunDir.set(...th.sunDir).normalize();
     this.sim.setTerrain(v.world);
-    this.menuS = 0;
     this.camSnap = true;
+    this.parkTruck();
+  }
+
+  /** At a trail centre the truck is always about: waiting at the bottom unless it is driving. */
+  private parkTruck(): void {
+    const park = this.centre?.park;
+    this.truck.visible = !!park;
+    if (!park) return;
+    this.truck.position.set(park.x, this.world.heightAt(park.x, park.z), park.z);
+    this.truck.rotation.set(0, park.heading, 0, 'YXZ');
   }
 
   private get world(): World {
@@ -295,7 +305,6 @@ export class Game {  private renderer: THREE.WebGLRenderer;
     this.state = 'menu';
     this.blurSpeed = 0;
     this.paused = false;
-    this.truck.visible = false;
     this.ui.damage(null);
     this.model.group.visible = this.rider.group.visible = false;
     this.dust.clear();
@@ -325,7 +334,7 @@ export class Game {  private renderer: THREE.WebGLRenderer;
   private toTop(): void {
     const top = this.centre!.top;
     this.place(top.x, top.z - 4, 0, 1, 0);
-    this.trail = -1;
+    this.run.clear();
     this.waiting = 0;
     this.progress = 0;
   }
@@ -337,7 +346,7 @@ export class Game {  private renderer: THREE.WebGLRenderer;
     this.record = free ? null : loadRecord(WORLDS[i].id);
     this.leaveGarage();
     this.model.group.visible = this.rider.group.visible = true;
-    this.truck.visible = false;
+    this.parkTruck();
     this.rider.setFirstPerson(this.helmetView);
     if (free) this.toTop();
     else this.placeAt(0, 0);
@@ -355,7 +364,7 @@ export class Game {  private renderer: THREE.WebGLRenderer;
     this.recorder.clear();
     this.dust.clear();
     this.input.clearActions();
-    this.autopilot = this.demo && !free ? new Autopilot(track, { green: 11, blue: 11, red: 12, jump: 12, black: 11, double: 9, centre: 10 }[WORLDS[i].grade]) : null;
+    this.autopilot = this.demo && !free ? new Autopilot(track, { green: 11, blue: 11, red: 12, jump: 12, black: 11, double: 9, centre: 10, triple: 9 }[WORLDS[i].grade]) : null;
     this.ui.showRide(WORLDS[i]);
     this.ui.damage(null);
     this.input.blockCrouch();
@@ -376,7 +385,7 @@ export class Game {  private renderer: THREE.WebGLRenderer;
       time: this.time,
       speed: this.topSpeed,
       crashes: this.crashes,
-      progress: this.progress / (this.trail >= 0 && this.centre ? this.world.tracks[this.trail] : this.world.track).length,
+      progress: this.progress / (this.run.trail >= 0 && this.centre ? this.world.tracks[this.run.trail] : this.world.track).length,
     });
   }
 
@@ -385,7 +394,11 @@ export class Game {  private renderer: THREE.WebGLRenderer;
     if (!this.centre) {
       const cp = this.nextCp > 0 ? track.checkpoints[this.nextCp - 1] : 0;
       this.placeAt(cp + (this.nextCp > 0 ? 2 : 0), this.nextCp > 0 ? 4 : 0);
-    } else if (this.trail >= 0) this.placeAt(Math.max(0, this.progress - 8), 3, this.world.tracks[this.trail]);
+    } else if (this.run.trail >= 0) {
+      const track = this.world.tracks[this.run.trail];
+      this.placeAt(this.run.respawnAt(track.checkpoints), 3, track);
+      this.run.progress = this.progress;
+    }
     else this.toTop();
     this.offTimer = 0;
     this.ui.crash(false);
@@ -521,7 +534,7 @@ export class Game {  private renderer: THREE.WebGLRenderer;
       Object.assign(c, this.autopilot ? this.autopilot.update(sim) : input.controls);
       if (!this.autopilot) {
         if (this.settings.pumpHelp) pumpHelp(sim, this.world, c);
-        if (this.settings.steerHelp) steerHelp(sim, this.centre && this.trail >= 0 ? this.world.tracks[this.trail] : this.world.track, c);
+        if (this.settings.steerHelp) steerHelp(sim, this.centre && this.run.trail >= 0 ? this.world.tracks[this.run.trail] : this.world.track, c);
       }
       this.time += dt;
     } else {
@@ -595,7 +608,7 @@ export class Game {  private renderer: THREE.WebGLRenderer;
     if (input.take('pause')) return this.toMenu();
     this.upliftS -= TRUCK_SPEED * dt;
     if (input.take('confirm') || input.take('reset') || this.upliftS <= 4) {
-      this.truck.visible = false;
+      this.parkTruck();
       this.rider.group.visible = true;
       this.ui.uplift(false);
       this.toTop();
@@ -845,9 +858,12 @@ export class Game {  private renderer: THREE.WebGLRenderer;
         this.shake = Math.min(1, e.impact / 7);
         this.burst(sim.rear.cx, sim.rear.cy, sim.rear.cz, Math.round(10 + e.impact * 6), 1.2 + e.impact * 0.3);
         if (this.state === 'riding' && e.airTime > 0.75) {
-          // Half turns are called as spins; anything less is a whip.
+          // Flips first, then half turns called as spins; anything less is a whip.
           const deg = (e.whip * 180) / Math.PI;
-          const trick = deg > 140 ? `${Math.max(1, Math.round(deg / 180)) * 180}` : e.whip > 0.45 ? `Whip ${Math.round(deg)}°` : '';
+          const flips = Math.abs(e.flips);
+          const flip = flips ? `${['', '', 'Double ', 'Triple '][Math.min(flips, 3)]}${e.flips > 0 ? 'Backflip' : 'Frontflip'}` : '';
+          const spin = deg > 140 ? `${Math.max(1, Math.round(deg / 180)) * 180}` : e.whip > 0.45 ? `Whip ${Math.round(deg)}°` : '';
+          const trick = [flip, spin].filter(Boolean).join(' ');
           this.ui.toast(trick || feet(e.distance), trick ? `${feet(e.distance)}, ${e.airTime.toFixed(2)} s` : `${e.airTime.toFixed(2)} s in the air`);
         }
       } else if (e.type === 'crash') {
@@ -897,18 +913,25 @@ export class Game {  private renderer: THREE.WebGLRenderer;
     if (this.progress >= track.length) this.finish();
   }
 
-  /** Free riding: remember which trail the rider is on, and offer the truck at the bottom. */
+  /** Free riding: time the trail the rider is on, and offer the truck at the bottom. */
   private roam(dt: number): void {
     const sim = this.sim;
-    if (sim.crashed || this.state !== 'riding') return;
+    const run = this.run;
+    if (this.state !== 'riding') return;
+    // The clock runs on through a crash.
+    if (run.timed) run.time += dt;
+    this.ui.timing(run.timed);
+    this.time = run.time;
+    if (sim.crashed) return;
     const trails = this.centre!.trails;
     const i = this.world.nearest(sim.px, sim.pz, this.loc);
-    const on = i >= 0 && this.loc.d < this.world.tracks[i].widthAt(this.loc.s) + 0.5;
-    if (on && i < trails.length && this.loc.s > 24) {
-      if (i !== this.trail) this.ui.toast(trails[i].name, trails[i].difficulty, 2.2);
-      this.trail = i;
-      this.progress = this.loc.s;
-    } else if (on && i === this.trail) this.progress = this.loc.s;
+    const track = i >= 0 ? this.world.tracks[i] : null;
+    const margin = i === run.trail ? 3 : 0.5;
+    if (track && i < trails.length && this.loc.d < track.widthAt(this.loc.s) + margin && this.loc.s > 12) {
+      const e = run.move(i, this.loc.s, track.length, track.checkpoints);
+      this.progress = run.progress;
+      if (e) this.runEvent(e);
+    }
 
     if (!this.atBottom()) this.waiting = 0;
     else {
@@ -916,6 +939,25 @@ export class Game {  private renderer: THREE.WebGLRenderer;
       // Standing still long enough means they are waiting for it.
       this.waiting += sim.speed < 1.5 ? dt : 1e-6;
       if (this.waiting > 1.2) this.startUplift();
+    }
+  }
+
+  private runEvent(e: RunEvent): void {
+    const trail = this.centre!.trails[e.trail];
+    const id = `centre.${trail.name}`;
+    const record = loadRecord(id);
+    const count = trail.track.checkpoints.length;
+    if (e.type === 'start') this.ui.toast(trail.name, trail.difficulty, 2.2);
+    else if (e.type === 'checkpoint') {
+      const ref = record?.splits[e.index - 1];
+      if (this.run.timed) this.ui.split(e.time, ref);
+      this.audio.chime(!this.run.timed || ref === undefined || e.time <= ref);
+      this.ui.toast(`Checkpoint ${e.index} of ${count}`, this.run.timed ? formatTime(e.time) : '', 1.6);
+    } else {
+      const best = !record || e.time < record.best;
+      this.audio.chime(best);
+      this.ui.toast(`${trail.name} ${formatTime(e.time)}`, best ? 'New best' : `Best ${formatTime(record!.best)}`, 4);
+      if (best && this.run.splits.length === count + 1) saveRecord(id, { best: e.time, splits: [...this.run.splits] });
     }
   }
 

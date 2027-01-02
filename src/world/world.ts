@@ -1,4 +1,4 @@
-import type { Terrain } from '../physics/bike';
+import type { Obstacle, Terrain } from '../physics/bike';
 import type { Centre } from './centre';
 import type { LevelDef } from './levels';
 import { mulberry32, vnoise } from './noise';
@@ -113,7 +113,21 @@ export class World implements Terrain {
     return i < 0 ? SURFACES.offtrack : this.tracks[i].surfaceAt(x, z);
   }
 
-  obstacleAt(x: number, z: number, radius: number, out: { nx: number; nz: number; pen: number }): boolean {
+  obstacleAt(x: number, z: number, radius: number, out: Obstacle): boolean {
+    // Callers reuse `out`, so what was hit last time must not carry over.
+    out.kind = undefined;
+    if (this.hitsTruck(x, z, radius, out)) return true;
+    for (const prop of this.centre?.props ?? []) {
+      for (const [px, pz, pr] of prop.solid) {
+        const d = Math.hypot(x - px, z - pz) || 1e-6;
+        if (d >= pr + radius) continue;
+        out.nx = (x - px) / d;
+        out.nz = (z - pz) / d;
+        out.pen = pr + radius - d;
+        out.kind = 'post';
+        return true;
+      }
+    }
     const list = this.trunks.get((Math.floor(x / CELL) + 8192) * 16384 + Math.floor(z / CELL) + 8192);
     if (!list) return false;
     for (let i = 0; i < list.length; i += 3) {
@@ -130,6 +144,25 @@ export class World implements Terrain {
       }
     }
     return false;
+  }
+
+  /** The parked truck, as a row of overlapping circles along its length. */
+  private hitsTruck(x: number, z: number, radius: number, out: Obstacle): boolean {
+    const p = this.centre?.park;
+    if (!p) return false;
+    const fx = Math.sin(p.heading);
+    const fz = Math.cos(p.heading);
+    const along = Math.max(-1.5, Math.min(1.5, (x - p.x) * fx + (z - p.z) * fz));
+    const dx = x - p.x - fx * along;
+    const dz = z - p.z - fz * along;
+    const d = Math.hypot(dx, dz) || 1e-6;
+    const r = 1.05 + radius;
+    if (d >= r) return false;
+    out.nx = dx / d;
+    out.nz = dz / d;
+    out.pen = r - d;
+    out.kind = 'truck';
+    return true;
   }
 
   private addTrunk(x: number, z: number, r: number): void {
@@ -195,8 +228,11 @@ export class World implements Terrain {
         // Low boughs are kept clear of the trail, so what stands beside it is bare-trunked pine.
         const gap = Math.abs(t) - track.widthAt(s);
         if (young && gap < 2.2) continue;
-        const species = gap > 4.6 && rnd() < theme.speciesMix * 1.25 ? 0 : 1;
-        this.trees.push({ x, y: this.heightAt(x, z) - 0.12, z, scale, rot: rnd() * Math.PI * 2, tint: rnd(), species, s, near });
+        let species = gap > 4.6 && rnd() < theme.speciesMix * 1.25 ? 0 : 1;
+        const tint = rnd();
+        // Birches in among the conifers, set back where their crowns clear the trail.
+        if (gap > 3.5 && (tint * 31) % 1 < 0.16) species = 2;
+        this.trees.push({ x, y: this.heightAt(x, z) - 0.12, z, scale, rot: rnd() * Math.PI * 2, tint, species, s, near });
         if (near && Math.abs(t) < 16) this.addTrunk(x, z, 0.2 * scale);
       }
     };
@@ -205,6 +241,20 @@ export class World implements Terrain {
       place(track, 4.4 * thin(0.3), 42, 130, false);
       place(track, 2.8 * thin(0.25), 130, 330, false);
       this.scatterRocks(track, rnd);
+    }
+    // Woods behind and around the clearings, where no trail would otherwise plant any.
+    for (const pad of this.centre ? [this.centre.top, this.centre.bottom] : []) {
+      for (let i = 0; i < 2600; i++) {
+        const a = rnd() * Math.PI * 2;
+        const r = pad.r + 5 + rnd() ** 1.3 * 130;
+        const x = pad.x + Math.sin(a) * r;
+        const z = pad.z + Math.cos(a) * r;
+        if (!this.clear(x, z, 3.5) || crowded(x, z, 2.4) || vnoise(x / 26, z / 26, 77) > 0.65) continue;
+        const scale = 0.6 + rnd() * 0.7;
+        const tint = rnd();
+        this.trees.push({ x, y: this.heightAt(x, z) - 0.12, z, scale, rot: rnd() * Math.PI * 2, tint, species: tint < 0.3 ? 0 : tint < 0.85 ? 1 : 2, s: 0, near: r < 55 });
+        if (r < 55) this.addTrunk(x, z, 0.2 * scale);
+      }
     }
   }
 

@@ -48,6 +48,11 @@ function deadzone(v: number, dz = 0.14): number {
   return (Math.sign(v) * (a - dz)) / (1 - dz);
 }
 
+/** Fine control about the centre, with full lock still there at the end of the stick. */
+export function steerCurve(v: number): number {
+  return v * (0.35 + 0.65 * Math.abs(v));
+}
+
 function approach(v: number, target: number, rate: number, dt: number): number {
   const d = target - v;
   const step = rate * dt;
@@ -131,7 +136,7 @@ export class Input {
 
     // Keyboard, with ramps so digital keys behave like progressive levers.
     const steerT = (down('KeyD', 'ArrowRight') ? 1 : 0) - (down('KeyA', 'ArrowLeft') ? 1 : 0);
-    this.kSteer = approach(this.kSteer, steerT, steerT === 0 || steerT * this.kSteer < 0 ? 12 : 6.5, dt);
+    this.kSteer = approach(this.kSteer, steerT, steerT === 0 ? 5 : steerT * this.kSteer < 0 ? 7 : 2.8, dt);
     this.kPedal = approach(this.kPedal, down('KeyW', 'ArrowUp') ? 1 : 0, 6, dt);
     this.kBrake = approach(this.kBrake, down('KeyS', 'ArrowDown') ? 1 : 0, down('KeyS', 'ArrowDown') ? 3.5 : 10, dt);
     this.kFlick = approach(this.kFlick, (down('KeyQ', 'KeyJ') ? 1 : 0) - (down('KeyE', 'KeyL') ? 1 : 0), 9, dt);
@@ -159,7 +164,7 @@ export class Input {
       const active = lx !== 0 || ly !== 0 || rx !== 0 || ry !== 0 || p.buttons.some((x) => x.pressed);
       if (active) this.device = 'gamepad';
       if (this.device === 'gamepad') {
-        steer = lx;
+        steer = steerCurve(lx);
         lean = -ly;
         // The stick points the bike: push right and the back end goes left.
         flick = -rx;

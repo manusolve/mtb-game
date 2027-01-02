@@ -16,13 +16,15 @@ npm run dev
 - **Meadow Mile** (green): wide and gentle, long bends and soft rollers.
 - **Foxglove Trail** (blue): smooth and quicker, berms, small tabletops, one little drop.
 - **Bluebell Run** (red): fast flow with berms, rollers, friendly jumps and two small drops.
-- **Skyline Jump Line** (red jump line): ten big tabletops and two gaps joined by wide berms.
+- **Skyline Jump Line** (red jump line): steep-lipped tabletops and gaps built for height, joined by wide berms.
 - **Pinewood Flow** (black diamond): forest singletrack with roots, two rock gardens, drops and built jumps.
 - **Black Ridge** (double black diamond): an exposed race track with rock steps, blind rolls, stacked drops, off-camber roots and a gap.
-- **Trail Centre**: one hill with five trails (green to black diamond) and no clock. Stop in the bottom clearing, or press B there, for a truck back to the top. It is built the first time you open it.
+- **Red Mesa** (double black diamond), **Widowmaker** and **Vulture's Drop** (triple black diamond): red canyon ridges with cliffs either side, big drops, steep rolls and chasm gaps.
+- **Trail Centre**: one hill with five trails (green to black diamond) in their own lanes, each with four checkpoints. A run started from the top of a trail is timed and its best kept. A tarmac road runs down the side; stop in the bottom clearing, or press B there, for the truck back to the top.
 
 ## Moves, crashes and replay
 
+- **Flips:** in the air, push the left stick fully back for a backflip or forward for a frontflip and hold it. Keep holding with enough air for a second. Landing short throws you.
 - **Weight:** hang back on steep ground. Neutral or forward with a handful of front brake and you go over the bars.
 - **Whips and spins:** a short push of the right stick in the air whips the bike. Keep it fully over and it spins: 180, 360 and on. Let go and it comes round to the nearest half turn. Landing sideways throws you.
 - **Backwards:** land a 180 and you roll tail first. Steering is reversed, slow to answer and wobbles with speed; a hard flick swings the bike back round.
