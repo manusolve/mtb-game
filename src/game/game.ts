@@ -664,7 +664,7 @@ export class Game {  private renderer: THREE.WebGLRenderer;
       this.state = 'finished';
       this.ui.showFinishAgain();
     } else {
-      this.state = 'riding';
+      this.state = this.replay.from;
       this.paused = true;
       this.showPause();
     }
