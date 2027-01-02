@@ -19,8 +19,21 @@ export interface Terrain {
   heightAt(x: number, z: number): number;
   normalAt(x: number, z: number, out: { x: number; y: number; z: number }): void;
   surfaceAt(x: number, z: number): Surface;
-  /** Optional solid obstacles (tree trunks). Returns penetration depth and outward normal. */
-  obstacleAt?(x: number, z: number, radius: number, out: { nx: number; nz: number; pen: number }): boolean;
+  /**
+   * Optional solid obstacles: trunks, boulders, posts. Returns penetration depth and outward normal.
+   * `y` is the lowest point of whatever is being tested, so it can pass over things it clears.
+   */
+  obstacleAt?(x: number, z: number, radius: number, out: Obstacle, y?: number): boolean;
+}
+
+export type ObstacleKind = 'tree' | 'rock' | 'post' | 'soft';
+
+export interface Obstacle {
+  nx: number;
+  nz: number;
+  pen: number;
+  /** What was hit. Soft things (tape and its stakes) shove and slow the bike but never crash it. */
+  kind?: ObstacleKind;
 }
 
 export interface Controls {
@@ -43,11 +56,20 @@ export function neutralControls(): Controls {
   return { steer: 0, lean: 0, pedal: 0, brakeFront: 0, brakeRear: 0, pump: 0, flick: 0 };
 }
 
-export type CrashReason = 'fall' | 'impact' | 'tree' | 'out';
+export type CrashReason = 'fall' | 'impact' | 'tree' | 'rock' | 'post' | 'out';
 
 export type SimEvent =
   | { type: 'takeoff' }
-  | { type: 'land'; impact: number; airTime: number; distance: number; whip: number }
+  | {
+      type: 'land';
+      impact: number;
+      airTime: number;
+      /** Straight line from where the back tyre left the ground to where it came down (m), as a tape would measure it. */
+      distance: number;
+      /** Highest the back tyre got above the take-off point (m). */
+      height: number;
+      whip: number;
+    }
   | { type: 'crash'; reason: CrashReason };
 
 export const G = 9.81;
@@ -73,6 +95,13 @@ const LEAN_GRIP = 0.7;
 const CORNER_GRIP = 1.6;
 /** After touchdown the suspension and legs return slowly for this long, so the bike does not spring back up. */
 const SETTLE = 0.9;
+/** Tightest turn at walking pace (1/m), and the fastest the bike will be swung round (rad/s). */
+const SLOW_CURVE = 1 / 2.9;
+const YAW_LIMIT = 2.2;
+/** Bar angle taken off per rad/s of unasked-for swing. */
+const SWING_EASE = 0.22;
+/** Most a tape or stake can slow the bike (m/s^2): enough to hold a brush, not a full-speed hit. */
+const SOFT_HOLD = 15;
 /** Share of the turn given up under full braking. */
 const BRAKE_EASE = 0.42;
 /** Most side force (in multiples of tyre grip) the lean may use to turn about the tyre contacts. */
@@ -243,12 +272,15 @@ export class BikeSim {
   private fuFilt = 0;
   private overload = 0;
   private maxWhip = 0;
-  private takeoffX = 0;
-  private takeoffZ = 0;
-  private rearPos = { x: 0, y: 0, z: 0 };
+  /** Where the back tyre last touched, and where it is now: its lowest point in the air, the contact on the ground. */
+  private takeoff = { x: 0, y: 0, z: 0 };
+  private tyre = { x: 0, y: 0, z: 0 };
+  private peak = 0;
+  /** A landing waiting for the back wheel to come down before it can be measured. */
+  private pending: { impact: number; airTime: number; whip: number; wait: number } | null = null;
   private flying = false;
   private nTmp = { x: 0, y: 1, z: 0 };
-  private obs = { nx: 0, nz: 0, pen: 0 };
+  private obs: Obstacle = { nx: 0, nz: 0, pen: 0 };
   // Rotation matrix (columns are the bike's left, up and forward axes in world space).
   private lx = 1;
   private ly = 0;
@@ -356,6 +388,7 @@ export class BikeSim {
     this.crashReason = null;
     this.airborne = false;
     this.flying = false;
+    this.pending = null;
     this.airTime = 0;
     this.loadFactor = 1;
     this.fuFilt = this.M * G;
@@ -440,8 +473,11 @@ export class BikeSim {
     const { lx, ly, lz, ux, uy, uz, fx, fy, fz } = this;
 
     // --- Rider inputs -> actuators -------------------------------------------------------
-    const quick = 16 * this.agility;
-    this.steerIn += clamp(c.steer - this.steerIn, -quick * dt, quick * dt);
+    // Hands are unhurried at walking pace and quick at speed, and always ease into the new angle.
+    const pace = smoothstep(2, 9, this.speed);
+    const quick = (5.5 + 8 * pace) * this.agility;
+    const ease = (c.steer - this.steerIn) * (1 - Math.exp((-dt * this.agility) / (0.09 - 0.082 * pace)));
+    this.steerIn += clamp(ease, -quick * dt, quick * dt);
     const brakeF = clamp(c.brakeFront, 0, 1);
     const brakeR = clamp(c.brakeRear, 0, 1);
     const shiftTarget = clamp(c.lean, -1, 1) * 0.16 - 0.15 * brakeF + 0.05 * clamp(c.pedal, 0, 1);
@@ -512,6 +548,11 @@ export class BikeSim {
         const dead = 0.07;
         steerTarget += 0.9 * (beta - clamp(beta, -dead, dead)) * load;
       }
+    }
+    // Leant over, the same bar angle turns the bike harder. Ease the bars when it swings faster than asked.
+    if (vf > 1) {
+      const over = this.wy - kCmd * vf;
+      if (over * kCmd > 0) steerTarget -= clamp(SWING_EASE * over, -0.4, 0.4) * load * (1 - smoothstep(5.5, 9, vf));
     }
     steerTarget = clamp(steerTarget, -0.72, 0.72);
     this.steer += (steerTarget - this.steer) * (1 - Math.exp((-dt * this.agility) / 0.03));
@@ -674,38 +715,69 @@ export class BikeSim {
     // --- Air / landing bookkeeping -----------------------------------------------------
     const bothOff = !this.rear.grounded && !this.front.grounded;
     this.settle = Math.max(0, this.settle - dt);
-    // Jumps are measured by the back wheel: from where it last touched to where it is at touchdown.
-    const back = this.rearPos;
-    this.toWorld(0, this.spec.rearAxle.y, this.spec.rearAxle.z, back);
-    if (bothOff) {
+    this.measureJump(dt, bothOff, whip);
+    this.airborne = this.flying;
+
+    this.checkCrash(dt, totalN);
+  }
+
+  /**
+   * Jumps are measured by the back tyre, lip to landing. If the front comes down first the landing is
+   * held until the back wheel follows it, and the first frame of contact is wound back to the instant
+   * the tyre met the ground.
+   */
+  private measureJump(dt: number, bothOff: boolean, whip: number): void {
+    const { rear, tyre, takeoff } = this;
+    // A wheel can be flagged as down for a step before it carries anything; its contact point is stale until then.
+    const down = rear.grounded && rear.load > 0;
+    if (down) {
+      tyre.x = rear.cx;
+      tyre.y = rear.cy;
+      tyre.z = rear.cz;
+    } else {
+      const { rearAxle, wheelRear } = this.spec;
+      this.toWorld(0, rearAxle.y + rear.x - rear.sus.sag, rearAxle.z, tyre);
+      tyre.y -= wheelRear;
+      if (this.airTime > 0) this.peak = Math.max(this.peak, tyre.y - takeoff.y);
+    }
+    if (bothOff && !this.pending) {
       this.airTime += dt;
       if (!this.flying && this.airTime > 0.12) {
         this.flying = true;
         this.maxWhip = Math.abs(whip);
         this.events.push({ type: 'takeoff' });
       }
-    } else {
-      if (this.flying) {
-        const n = this.rear.grounded ? this.rear : this.front;
-        const impact = Math.max(0, -(this.vx * n.nx + this.vy * n.ny + this.vz * n.nz));
-        this.events.push({
-          type: 'land',
-          impact,
-          airTime: this.airTime,
-          distance: Math.hypot(back.x - this.takeoffX, back.z - this.takeoffZ),
-          whip: this.maxWhip,
-        });
-        this.flying = false;
-        // Only real jumps: chatter over steps needs the suspension quick to recover.
-        if (this.airTime > 0.3) this.settle = SETTLE;
-      }
-      this.airTime = 0;
-      this.takeoffX = back.x;
-      this.takeoffZ = back.z;
+      return;
     }
-    this.airborne = this.flying;
-
-    this.checkCrash(dt, totalN);
+    if (this.flying) {
+      const n = rear.grounded ? rear : this.front;
+      const closing = Math.max(0, -(this.vx * n.nx + this.vy * n.ny + this.vz * n.nz));
+      this.pending = { impact: closing, airTime: this.airTime, whip: this.maxWhip, wait: 0 };
+      this.flying = false;
+      // Only real jumps: chatter over steps needs the suspension quick to recover.
+      if (this.airTime > 0.3) this.settle = SETTLE;
+    }
+    const p = this.pending;
+    if (p) {
+      p.wait += dt;
+      if (down || p.wait > 0.5) {
+        // Only part of the step that made contact was spent in the air.
+        const into = down ? Math.min(dt, rear.x / Math.max(p.impact, 0.5)) : 0;
+        const dx = tyre.x - this.vx * into - takeoff.x;
+        const dy = tyre.y - this.vy * into - takeoff.y;
+        const dz = tyre.z - this.vz * into - takeoff.z;
+        this.events.push({ type: 'land', impact: p.impact, airTime: p.airTime, distance: Math.hypot(dx, dy, dz), height: this.peak, whip: p.whip });
+        this.pending = null;
+      } else return;
+    }
+    this.airTime = 0;
+    // The bike can roll on with the back wheel up (a nose wheelie); the jump starts where the back tyre left.
+    if (down) {
+      takeoff.x = tyre.x;
+      takeoff.y = tyre.y;
+      takeoff.z = tyre.z;
+      this.peak = 0;
+    }
   }
 
   /** Where the current flight comes down: how soon, and the slope there along the direction of travel. */
@@ -734,7 +806,7 @@ export class BikeSim {
   maxCurvature(side: number, v2 = Math.max(this.speed * this.speed, 0.25)): number {
     const bank = this.feelBank * Math.sign(side);
     const lean = clamp(Math.atan(this.feelMu * CORNER_GRIP * LEAN_GRIP) + 0.9 * bank, 0.3, MAX_LEAN);
-    return Math.min((1 / 2.5) * (1.27 / this.spec.wheelbase), (G * Math.tan(lean)) / v2);
+    return Math.min(SLOW_CURVE * (1.27 / this.spec.wheelbase), YAW_LIMIT / Math.sqrt(v2), (G * Math.tan(lean)) / v2);
   }
 
   private wheelMu(w: Wheel): number {
@@ -1105,12 +1177,19 @@ export class BikeSim {
     if (t.obstacleAt) {
       const o = this.obs;
       this.toWorld(0, this.spec.frontAxle.y, this.spec.frontAxle.z, p);
-      const hitFront = t.obstacleAt(p.x, p.z, 0.12, o);
-      const hit = hitFront || t.obstacleAt(this.px, this.pz, 0.28, o);
-      if (hit) {
+      const low = p.y - this.spec.wheelFront;
+      if (t.obstacleAt(p.x, p.z, 0.12, o, low) || t.obstacleAt(this.px, this.pz, 0.28, o, this.py - this.spec.bb - COM_Y)) {
         const vn = this.vx * o.nx + this.vz * o.nz;
+        if (o.kind === 'soft') {
+          const slow = Math.min(SOFT_HOLD * dt, Math.max(0, -vn) + o.pen * 2);
+          this.vx += o.nx * slow;
+          this.vz += o.nz * slow;
+          this.vx *= 1 - 0.6 * dt;
+          this.vz *= 1 - 0.6 * dt;
+          return;
+        }
         if (vn < -3) {
-          this.crash('tree');
+          this.crash(o.kind ?? 'tree');
           return;
         }
         this.px += o.nx * o.pen;
@@ -1126,6 +1205,7 @@ export class BikeSim {
   crash(reason: CrashReason): void {
     if (this.crashed) return;
     this.flying = false;
+    this.pending = null;
     this.airborne = false;
 
     // Hand the rider over to the ragdoll in the exact pose and motion they were in.
@@ -1157,7 +1237,7 @@ export class BikeSim {
     this.vx = v.x;
     this.vy = v.y;
     this.vz = v.z;
-    if (reason === 'tree') {
+    if (reason === 'tree' || reason === 'rock' || reason === 'post') {
       // The front wheel stops; what is left of the momentum swings the back end round.
       const vn = this.vx * this.obs.nx + this.vz * this.obs.nz;
       this.vx -= 1.15 * vn * this.obs.nx;
@@ -1231,7 +1311,7 @@ export class BikeSim {
       let dz = k * this.lz;
       const l = Math.hypot(dx, dy, dz);
       this.toWorld(0, a.y, a.z, p);
-      if (t.obstacleAt?.(p.x, p.z, 0.25, this.obs)) {
+      if (t.obstacleAt?.(p.x, p.z, 0.25, this.obs, p.y - 0.3) && this.obs.kind !== 'soft') {
         const { nx, nz, pen } = this.obs;
         this.px += nx * pen * 0.5;
         this.pz += nz * pen * 0.5;

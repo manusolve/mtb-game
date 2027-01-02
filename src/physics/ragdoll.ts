@@ -1,5 +1,5 @@
 import { Vector3 } from 'three';
-import type { Terrain } from './bike';
+import type { Obstacle, Terrain } from './bike';
 import { J, JOINTS } from './pose';
 
 const RADIUS = [0.14, 0.13, 0.13, 0.08, 0.08, 0.055, 0.055, 0.05, 0.05, 0.09, 0.09, 0.07, 0.07, 0.06, 0.06];
@@ -41,7 +41,7 @@ export class Ragdoll {
   private brace = new Float64Array(BRACE.length);
   private touch = new Uint8Array(JOINTS);
   private n = { x: 0, y: 1, z: 0 };
-  private o = { nx: 0, nz: 0, pen: 0 };
+  private o: Obstacle = { nx: 0, nz: 0, pen: 0 };
   private d = new Vector3();
   time = 0;
   /** Hardest hit since the last read (m/s), for sound and rumble. */
@@ -96,7 +96,7 @@ export class Ragdoll {
             this.touch[i] = 1;
           }
         }
-        if (it === 0 && t.obstacleAt?.(p.x, p.z, RADIUS[i], o)) {
+        if (it === 0 && t.obstacleAt?.(p.x, p.z, RADIUS[i], o, p.y - RADIUS[i]) && o.kind !== 'soft') {
           p.x += o.nx * o.pen;
           p.z += o.nz * o.pen;
           const vn = vel[i].x * o.nx + vel[i].z * o.nz;

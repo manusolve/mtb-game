@@ -88,9 +88,9 @@ export class RiderModel {
       ctx.fillText(build.number, w / 2, h * 0.36);
       // Panel seams and a sponsor's name across the shoulders.
       ctx.font = `italic 800 ${h * 0.075}px "Helvetica Neue", Helvetica, Arial, sans-serif`;
-      ctx.fillText('FALL LINE', w / 2, h * 0.14);
-      ctx.fillText('FALL LINE', 0, h * 0.34);
-      ctx.fillText('FALL LINE', w, h * 0.34);
+      ctx.fillText('MACH SLAPPER', w / 2, h * 0.14);
+      ctx.fillText('MACH SLAPPER', 0, h * 0.34);
+      ctx.fillText('MACH SLAPPER', w, h * 0.34);
       ctx.strokeStyle = 'rgba(0,0,0,0.25)';
       ctx.lineWidth = 2;
       for (const u of [0.25, 0.75]) {

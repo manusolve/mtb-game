@@ -85,10 +85,10 @@ export function rollers(n: number, wavelength: number, amp: number): Feature {
   };
 }
 
-/** Tabletop jump: curved take-off, flat deck, knuckle and landing ramp. */
-export function table(H: number, lipDeg: number, deck: number, landDeg: number): Feature {
+/** Tabletop jump: curved take-off, flat deck, knuckle and landing ramp. Big ones want big knuckle and run-out radii. */
+export function table(H: number, lipDeg: number, deck: number, landDeg: number, knuckle = 2.5, runout = 9): Feature {
   const up = riseArc(H, lipDeg);
-  const down = descend(H, landDeg);
+  const down = descend(H, landDeg, knuckle, runout);
   return {
     kind: 'table',
     len: up.len + deck + down.len,
@@ -98,9 +98,9 @@ export function table(H: number, lipDeg: number, deck: number, landDeg: number):
 }
 
 /** Gap jump: take-off, open gap, then a landing mound. */
-export function gap(H: number, lipDeg: number, gapLen: number, landH: number, landDeg: number): Feature {
+export function gap(H: number, lipDeg: number, gapLen: number, landH: number, landDeg: number, knuckle = 2.5, runout = 9): Feature {
   const up = riseArc(H, lipDeg);
-  const down = descend(landH, landDeg);
+  const down = descend(landH, landDeg, knuckle, runout);
   const cliff = 0.35;
   const face = 0.7;
   const top = 1.0;
@@ -191,7 +191,20 @@ export interface TerrainParams {
   bigLen: number;
   detailAmp: number;
   valley: number;
+  /** Levelled clearings cut into the hill. */
+  pads?: Pad[];
 }
+
+/** A round clearing, almost level, blending back into the hill over `blend` metres. */
+export interface Pad {
+  x: number;
+  z: number;
+  r: number;
+  blend: number;
+}
+
+/** Fall of a pad towards +Z: enough to roll away from a standstill. */
+const PAD_TILT = 0.05;
 
 export interface TrackOptions {
   terrain: TerrainParams;
@@ -201,6 +214,11 @@ export interface TrackOptions {
   blendWidth: number;
   /** Amplitude of the ever-present small chatter on the tread (m). */
   chatter: number;
+  /** Where the start line is and which way it faces (rad from +Z towards +X). */
+  origin?: { x: number; z: number; heading: number };
+  /** Trail built before the start line and past the end (m). */
+  leadIn?: number;
+  runOut?: number;
 }
 
 interface Segment {
@@ -306,6 +324,56 @@ export class TrackBuilder {
     return this;
   }
 
+  /** Position and heading at the end of what has been laid so far. */
+  private pose(): { x: number; z: number; th: number } {
+    let { x, z, heading: th } = this.opts.origin ?? { x: 0, z: 0, heading: 0 };
+    for (const { len, kappa } of this.segs) {
+      const next = th + kappa * len;
+      if (kappa === 0) {
+        x += Math.sin(th) * len;
+        z += Math.cos(th) * len;
+      } else {
+        x += (Math.cos(th) - Math.cos(next)) / kappa;
+        z += (Math.sin(next) - Math.sin(th)) / kappa;
+      }
+      th = next;
+    }
+    return { x, z, th };
+  }
+
+  /**
+   * Turn, straight, turn: the shortest way to a given place and heading. Features go on the straight,
+   * measured from where it begins, and are left off if it turns out too short for them.
+   */
+  connect(x: number, z: number, heading: number, radius: number, bank = 1, feats: [number, Feature][] = [], wander = 0): this {
+    const p = this.pose();
+    const turnTo = (by: number, side: number): number => side * ((((side * by) % (2 * Math.PI)) + 2 * Math.PI) % (2 * Math.PI));
+    let best: { a: number; len: number; b: number; total: number } | null = null;
+    for (const s1 of [1, -1]) {
+      for (const s2 of [1, -1]) {
+        const dx = x + s2 * radius * Math.cos(heading) - p.x - s1 * radius * Math.cos(p.th);
+        const dz = z - s2 * radius * Math.sin(heading) - p.z + s1 * radius * Math.sin(p.th);
+        const d = Math.hypot(dx, dz);
+        if (s1 !== s2 && d < 2 * radius) continue;
+        const len = s1 === s2 ? d : Math.sqrt(d * d - 4 * radius * radius);
+        const psi = Math.atan2(dx, dz) + (s1 === s2 ? 0 : s1 * Math.atan2(2 * radius, len));
+        let a = turnTo(psi - p.th, s1);
+        let b = turnTo(heading - psi, s2);
+        // A full circle less a rounding error is no turn at all.
+        if (Math.abs(a) > 6.28) a = 0;
+        if (Math.abs(b) > 6.28) b = 0;
+        const total = len + radius * (Math.abs(a) + Math.abs(b));
+        if (!best || total < best.total) best = { a, len, b, total };
+      }
+    }
+    const { a, len, b } = best!;
+    const deg = 180 / Math.PI;
+    if (Math.abs(a) > 1e-3) this.turn(a * deg, radius, bank);
+    this.straight(len, feats.filter(([at, f]) => at + f.len < len - 4), wander);
+    if (Math.abs(b) > 1e-3) this.turn(b * deg, radius, bank);
+    return this;
+  }
+
   /** Timber bridge over a gully. */
   bridge(len: number, depth: number, half = 1.1): this {
     const { surf, width } = this.marks;
@@ -357,6 +425,13 @@ export interface Locate {
   d: number;
 }
 
+/** One trail's say in the height of a point: how firmly it holds the ground there, and where it wants it. */
+export interface Tread extends Locate {
+  /** 1 on the tread, falling to 0 where the trail has blended into the hill. */
+  w: number;
+  h: number;
+}
+
 export class Track {
   readonly length: number;
   readonly sMin: number;
@@ -400,8 +475,10 @@ export class Track {
     this.length = length;
     this.checkpoints = checkpoints;
     this.features = feats;
-    this.sMin = -LEAD_IN;
-    this.sMax = length + RUN_OUT;
+    const leadIn = opts.leadIn ?? LEAD_IN;
+    const origin = opts.origin ?? { x: 0, z: 0, heading: 0 };
+    this.sMin = -leadIn;
+    this.sMax = length + (opts.runOut ?? RUN_OUT);
     const n = Math.round((this.sMax - this.sMin) / DS) + 1;
     this.n = n;
 
@@ -478,9 +555,9 @@ export class Track {
     this.pz = new Float64Array(n);
     this.tx = new Float64Array(n);
     this.tz = new Float64Array(n);
-    let th = 0;
-    let x = 0;
-    let z = -LEAD_IN;
+    let th = origin.heading;
+    let x = origin.x - Math.sin(th) * leadIn;
+    let z = origin.z - Math.cos(th) * leadIn;
     for (let i = 0; i < n; i++) {
       this.px[i] = x;
       this.pz[i] = z;
@@ -536,8 +613,20 @@ export class Track {
     for (const [k, v] of cells) this.grid.set(k, Int32Array.from(v));
   }
 
-  /** The untouched mountainside. */
+  /** The mountainside before any trail is cut: the hill, with its clearings levelled. */
   natural(x: number, z: number): number {
+    let h = this.hill(x, z);
+    const pads = this.terrain.pads;
+    if (pads) {
+      for (const p of pads) {
+        const d = Math.hypot(x - p.x, z - p.z);
+        if (d < p.r + p.blend) h = lerp(this.hill(p.x, p.z) - PAD_TILT * (z - p.z), h, smoothstep(p.r, p.r + p.blend, d));
+      }
+    }
+    return h;
+  }
+
+  private hill(x: number, z: number): number {
     const T = this.terrain;
     return (
       -T.slope * z +
@@ -721,13 +810,26 @@ export class Track {
     return h;
   }
 
+  /** Small humps on the hillside away from the tread; they fade out before the coarse far terrain begins. */
+  detail(x: number, z: number, d: number): number {
+    const T = this.terrain;
+    return T.detailAmp * (1 - smoothstep(8, 12, d)) * fbm(x / 5.5, z / 5.5, 2, T.seed + 7);
+  }
+
+  /** For hills carrying several trails: what this one makes of a point. False when it is out of reach. */
+  tread(x: number, z: number, out: Tread): boolean {
+    if (!this.locate(x, z, out)) return false;
+    out.w = 1 - smoothstep(this.widthAt(out.s) + 0.3, this.blendWidth, out.d);
+    out.h = out.w > 0 ? this.treadHeight(x, z, out.s, out.t) : 0;
+    return true;
+  }
+
   /** Terrain height at world (x, z). */
   heightAt(x: number, z: number): number {
     const g = this.natural(x, z);
     const L = this.loc;
     if (!this.locate(x, z, L)) return g;
-    const T = this.terrain;
-    const wild = g + T.detailAmp * (1 - smoothstep(8, 12, L.d)) * fbm(x / 5.5, z / 5.5, 2, T.seed + 7);
+    const wild = g + this.detail(x, z, L.d);
     const w = this.widthAt(L.s);
     const gully = this.gullyAt(L.s);
     if (gully > 0) {

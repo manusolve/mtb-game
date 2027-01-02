@@ -196,23 +196,28 @@ describe('landing', () => {
     expect(highest).toBeLessThan(0.025);
   });
 
-  it('measures a jump from where the back wheel left to where it was at touchdown', () => {
-    const sim = new BikeSim(ground((z) => (z < 8 ? 0 : -1)));
-    sim.reset(0, 0, 0, 1, 8);
-    const rear = { x: 0, y: 0, z: 0 };
-    let leftAt = 0;
-    let landed: { distance: number; z: number } | null = null;
-    for (let t = 0; t < 2 && !landed; t += DT) {
+  it.each([
+    [7, 1, 0],
+    [11, 1.5, 0],
+    [11, 1, 0.3],
+    [14, 0.6, 0.35],
+  ])('at %i m/s off a %f m drop onto a %f slope the jump is measured from lip to landing', (v, height, slope) => {
+    const sim = new BikeSim(ground((z) => (z < 8 ? 0 : -height - slope * (z - 8))));
+    sim.reset(0, 0, 0, 1, v);
+    let landed: { distance: number; height: number } | null = null;
+    // Where the back tyre's first contact beyond the lip really was.
+    let truth = 0;
+    for (let t = 0; t < 2.5 && !landed; t += DT) {
       ride(sim, DT, {});
-      sim.toWorld(0, sim.spec.rearAxle.y, sim.spec.rearAxle.z, rear);
-      if ((sim.rear.grounded || sim.front.grounded) && !sim.events.some((e) => e.type === 'land')) leftAt = rear.z;
-      for (const e of sim.events) if (e.type === 'land') landed = { distance: e.distance, z: rear.z };
+      if (!truth && sim.rear.grounded && sim.rear.cz > 8.3) truth = Math.hypot(sim.rear.cz - 8, height + slope * (sim.rear.cz - 8));
+      for (const e of sim.events) if (e.type === 'land') landed = e;
       sim.events.length = 0;
     }
-    expect(landed).not.toBeNull();
-    expect(Math.abs(landed!.distance - (landed!.z - leftAt))).toBeLessThan(0.1);
-    // Roughly speed times the time to fall a metre.
-    expect(landed!.distance).toBeGreaterThan(2.4);
+    expect(sim.crashed).toBe(false);
+    expect(truth).toBeGreaterThan(2);
+    // A hand's breadth: the tyre is round, so it lets go of a square lip a little before or after the edge.
+    expect(Math.abs(landed!.distance - truth)).toBeLessThan(0.12);
+    expect(landed!.height).toBeLessThan(0.3);
   });
 
   it('meets the ground at the angle of the ground, not of the fall', () => {
@@ -278,8 +283,10 @@ describe.each(LEVELS.map((l) => [l.name, l] as const))('%s', (_n, level) => {
 describe('jump line', () => {
   const world = new World(LEVELS.find((l) => l.id === 'skyline')!);
   it.each(BIKES.map((b) => b.id))('forgives carrying speed on the %s', (id) => {
-    for (const v of [12, 14]) {
+    for (const v of [12, 13, 15]) {
       const sim = new BikeSim(world, specFor(defaultBuild(id)));
+      // Flat out takes the help that is on by default.
+      sim.airHelp = v > 13;
       const p = { x: 0, y: 0, z: 0, tx: 0, tz: 0 };
       world.track.pointAt(0, p);
       sim.reset(p.x, p.z, p.tx, p.tz, 0);
@@ -287,6 +294,34 @@ describe('jump line', () => {
       for (let t = 0; t < 120 && pilot.s < world.track.length && !sim.crashed; t += DT) sim.step(DT, pilot.update(sim));
       expect(`${sim.crashReason} at ${pilot.s.toFixed(0)}`).toMatch(/^null/);
     }
+  });
+});
+
+describe('jump readings', () => {
+  const world = new World(LEVELS.find((l) => l.id === 'skyline')!);
+  it.each([9, 12, 14])('agree with speed and air time all the way down the jump line at %i m/s', (v) => {
+    const sim = new BikeSim(world);
+    sim.airHelp = true;
+    const p = { x: 0, y: 0, z: 0, tx: 0, tz: 0 };
+    world.track.pointAt(0, p);
+    sim.reset(p.x, p.z, p.tx, p.tz, 0);
+    const pilot = new Autopilot(world.track, v);
+    let jumps = 0;
+    let longest = 0;
+    for (let t = 0; t < 130 && pilot.s < world.track.length && !sim.crashed; t += DT) {
+      sim.step(DT, pilot.update(sim));
+      for (const e of sim.events) {
+        if (e.type !== 'land' || e.airTime < 0.4) continue;
+        jumps++;
+        longest = Math.max(longest, e.distance);
+        // The front wheel may still be rolling after the back has left, so the tape can read a little longer than the clock.
+        expect(e.distance / (e.airTime * sim.speed)).toBeGreaterThan(0.8);
+        expect(e.distance / (e.airTime * sim.speed)).toBeLessThan(1.45);
+      }
+      sim.events.length = 0;
+    }
+    expect(jumps).toBeGreaterThan(9);
+    if (v === 14) expect(longest).toBeGreaterThan(14);
   });
 });
 

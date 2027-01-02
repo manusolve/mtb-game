@@ -33,25 +33,25 @@ function write(key: string, value: unknown): void {
 }
 
 export function loadRecord(id: string): LevelRecord | null {
-  const r = read(`fallline.record.${id}`) as LevelRecord | null;
+  const r = read(`machslapper.record.${id}`) as LevelRecord | null;
   return r && typeof r.best === 'number' && Array.isArray(r.splits) ? r : null;
 }
 
 export function saveRecord(id: string, r: LevelRecord): void {
-  write(`fallline.record.${id}`, r);
+  write(`machslapper.record.${id}`, r);
 }
 
 export function loadBuild(bike: string): Build {
-  return sanitiseBuild(bike, read(`fallline.build.${bike}`));
+  return sanitiseBuild(bike, read(`machslapper.build.${bike}`));
 }
 
 export function saveBuild(b: Build): void {
-  write(`fallline.build.${b.bike}`, b);
-  write('fallline.bike', b.bike);
+  write(`machslapper.build.${b.bike}`, b);
+  write('machslapper.bike', b.bike);
 }
 
 export function loadBikeId(): string {
-  const id = read('fallline.bike');
+  const id = read('machslapper.bike');
   return typeof id === 'string' ? id : 'anvil';
 }
 

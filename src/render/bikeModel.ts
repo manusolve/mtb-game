@@ -272,8 +272,8 @@ export class BikeModel {
   private linkM = new THREE.Matrix4();
   private linkQ = new THREE.Quaternion();
   private linkP = V(0, 0, 0);
-  private sidewall = new THREE.MeshStandardMaterial({ map: text('FALL LINE', 100, '#e8c21c', null, 1024, 128), transparent: true, roughness: 0.8, polygonOffset: true, polygonOffsetFactor: -2 });
-  private rimPaint = new THREE.MeshStandardMaterial({ map: text('FALL LINE  ///  ALLOY', 74, '#e9e6df', null, 1024, 96), transparent: true, roughness: 0.45, polygonOffset: true, polygonOffsetFactor: -2 });
+  private sidewall = new THREE.MeshStandardMaterial({ map: text('MACH SLAPPER', 100, '#e8c21c', null, 1024, 128), transparent: true, roughness: 0.8, polygonOffset: true, polygonOffsetFactor: -2 });
+  private rimPaint = new THREE.MeshStandardMaterial({ map: text('MACH SLAPPER  ///  ALLOY', 74, '#e9e6df', null, 1024, 96), transparent: true, roughness: 0.45, polygonOffset: true, polygonOffsetFactor: -2 });
   private forkPaint = new THREE.MeshStandardMaterial({ transparent: true, roughness: 0.35, polygonOffset: true, polygonOffsetFactor: -2 });
   private wall = new THREE.MeshStandardMaterial({ color: 0x17130f, roughness: 0.68, normalMap: grain(40, 4), transparent: true, opacity: 0.85 });
   private springLen = 0.1;
@@ -555,7 +555,7 @@ export class BikeModel {
     }
     l.flush(this.lowers, this.mats);
     this.forkPaint.map?.dispose();
-    this.forkPaint.map = text(fork.after.split(' ')[0].length > 2 ? 'FALL LINE' : 'FL', 84, '#ffffff', null, 640, 112, '900');
+    this.forkPaint.map = text(fork.after.split(' ')[0].length > 2 ? 'MACH SLAPPER' : 'MS', 62, '#ffffff', null, 640, 112, '900');
     this.forkPaint.needsUpdate = true;
     for (const s of [-1, 1]) {
       const g = new THREE.CylinderGeometry(R1 + 0.0004, R1 + 0.0004, 0.2, 18, 1, true, (s * Math.PI) / 2 - 0.9, 1.8);

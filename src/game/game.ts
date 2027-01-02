@@ -609,7 +609,7 @@ export class Game {
           this.ui.crash(true);
           this.input.clearActions();
           this.crashes++;
-          const why = { fall: 'Went down', impact: 'Landed too hard', tree: 'Hit a tree', out: 'Off the trail' }[e.reason];
+          const why = { fall: 'Went down', impact: 'Landed too hard', tree: 'Hit a tree', rock: 'Hit a rock', post: 'Hit a post', out: 'Off the trail' }[e.reason];
           this.ui.toast(why, '', 2.2);
         }
       }

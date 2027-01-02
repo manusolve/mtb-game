@@ -1,3 +1,5 @@
+import { type Centre, type Grade, buildCentre } from './centre';
+import { layJumpLine } from './jumpline';
 import { type Track, TrackBuilder, dip, drop, gap, roll, rollers, steps, table } from './track';
 
 export interface Theme {
@@ -41,13 +43,15 @@ export interface LevelDef {
   id: string;
   name: string;
   difficulty: string;
-  grade: 'green' | 'blue' | 'red' | 'jump' | 'black' | 'double';
+  grade: Grade | 'centre';
   description: string;
   /** Medal times in seconds: gold, silver, bronze. */
   medals: [number, number, number];
   theme: Theme;
   seed: number;
   build: () => Track;
+  /** A whole hill of trails to roam rather than one to race. */
+  centre?: () => Centre;
 }
 
 /** Flow trail: wide, smooth and fast, all berms, rollers and jumps you can roll. */
@@ -272,51 +276,16 @@ function foxglove(): Track {
   return b.build();
 }
 
-/** Red jump line: a machine-built run of tabletops, step-downs and gaps joined by big berms. */
+/** Red jump line: a machine-built run of big tabletops, gaps and step-downs, each landing rolling into the next lip. */
 function skyline(): Track {
   const b = new TrackBuilder({
-    terrain: { seed: 83, slope: 0.16, bigAmp: 1.6, bigLen: 140, detailAmp: 0.35, valley: 0.0001 },
-    halfWidth: 1.75,
-    blendWidth: 5.5,
-    chatter: 0.003,
+    terrain: { seed: 83, slope: 0.19, bigAmp: 1.3, bigLen: 170, detailAmp: 0.35, valley: 0.0001 },
+    halfWidth: 2.1,
+    blendWidth: 6,
+    chatter: 0.002,
   });
-  // Lips are mellow and landings long, so carrying extra speed still comes down on a slope.
-  b.forest(0.3).straight(44);
-  b.straight(84, [
-    [8, table(0.8, 18, 4, 13)],
-    [50, table(0.9, 18, 5, 13)],
-  ]);
-  b.turn(75, 19, 1);
-  b.straight(80, [
-    [12, table(1.0, 19, 5, 13)],
-    [50, drop(0.7, 9)],
-  ]);
-  b.checkpoint();
-  b.turn(-130, 17, 1);
-  b.straight(86, [
-    [10, gap(0.8, 18, 2.4, 0.7, 13)],
-    [54, table(1.1, 19, 5, 13)],
-  ]);
-  b.turn(110, 17, 1);
-  b.checkpoint();
-  b.forest(0.8).straight(52, [[6, rollers(5, 8, 0.4)]]);
-  b.turn(-95, 17, 1);
-  b.straight(86, [
-    [8, table(1.1, 20, 5, 13)],
-    [52, table(0.9, 18, 6, 13)],
-  ]);
-  b.turn(85, 18, 1);
-  b.checkpoint();
-  b.forest(0.35).straight(84, [
-    [12, gap(0.9, 19, 2.8, 0.8, 13)],
-    [54, drop(0.9, 10)],
-  ]);
-  b.turn(-80, 20, 1);
-  b.checkpoint();
-  b.width(2).straight(100, [
-    [10, table(1.3, 20, 6, 14)],
-    [60, table(0.9, 18, 5, 13)],
-  ]);
+  b.forest(0.3).straight(46);
+  layJumpLine(b);
   return b.build();
 }
 
@@ -517,8 +486,8 @@ const ALL: LevelDef[] = [
     name: 'Skyline Jump Line',
     difficulty: 'Red jump line',
     grade: 'jump',
-    description: 'Nothing but air: tabletops, step-downs and two gaps, joined by big berms. Carry your speed and let it flow.',
-    medals: [62, 74, 92],
+    description: 'Ten big tabletops and two gaps, each landing rolling into the next lip, joined by wide berms. Hold your speed and let it flow.',
+    medals: [74, 86, 106],
     seed: 6,
     theme: {
       skyTop: 0x3f6fae,
@@ -554,3 +523,27 @@ const ALL: LevelDef[] = [
 
 /** Easiest first. */
 export const LEVELS: LevelDef[] = ['meadow', 'foxglove', 'bluebell', 'skyline', 'pinewood', 'blackridge'].map((id) => ALL.find((l) => l.id === id)!);
+
+/** Free riding on a hill of its own: no clock, no start line, and a truck back to the top. */
+export const CENTRE: LevelDef = {
+  id: 'centre',
+  name: 'Trail Centre',
+  difficulty: 'Every grade',
+  grade: 'centre',
+  description: 'One hill, five trails and no clock. Pick any way down, then put your bike on the truck for a lift back up. Ride alone, or host a world and share the code.',
+  medals: [0, 0, 0],
+  seed: 7,
+  theme: {
+    ...LEVELS.find((l) => l.id === 'bluebell')!.theme,
+    haze: 0.0027,
+    clouds: 0.38,
+    hillForest: 0.75,
+    rockDensity: 0.12,
+    sunDir: [-0.35, 0.62, 0.48],
+  },
+  build: () => buildCentre().trails[0].track,
+  centre: buildCentre,
+};
+
+/** Everything on the menu. The races keep their numbers; the trail centre comes after them. */
+export const WORLDS: LevelDef[] = [...LEVELS, CENTRE];
