@@ -4,6 +4,7 @@ import type { Theme } from '../world/levels';
 import type { Track } from '../world/track';
 import { fbm, mulberry32 } from '../world/noise';
 import type { World } from '../world/world';
+import { buildHubs } from './hub';
 import { clothTexture, groundTextures } from './textures';
 
 function rockGeometry(seed: number): THREE.BufferGeometry {
@@ -91,7 +92,7 @@ function rockMaterial(theme: Theme): THREE.MeshStandardMaterial {
 
 const P = (): { x: number; y: number; z: number; tx: number; tz: number } => ({ x: 0, y: 0, z: 0, tx: 0, tz: 0 });
 
-const GRADE_COLOURS: Record<string, string> = { green: '#2f9e4f', blue: '#2f74d0', red: '#d6402f', jump: '#e07a1f', black: '#1f55b5', double: '#c22a22' };
+const GRADE_COLOURS: Record<string, string> = { green: '#2f9e4f', blue: '#2f74d0', red: '#d6402f', jump: '#e07a1f', black: '#1f55b5', double: '#c22a22', triple: '#7a1210' };
 
 /** Rocks, timberwork, course tape, gates and signs. */
 export class Scenery {
@@ -112,12 +113,90 @@ export class Scenery {
       this.buildGates();
       return;
     }
-    // A trail centre: no start or finish, just a named arch at the head of every trail.
+    // A trail centre: no start or finish, just a small board at the head of every trail.
     for (const trail of centre.trails) {
       this.buildTimber(trail.track);
       this.buildTape(trail.track, GRADE_COLOURS[trail.grade]);
-      this.gantry(trail.track, 24, trail.name.toUpperCase(), GRADE_COLOURS[trail.grade], '#f4f2ec');
+      this.splitPosts(trail.track);
+      this.signpost(trail.track, 24, trail.name.toUpperCase(), GRADE_COLOURS[trail.grade]);
     }
+    this.buildTarmac(centre.road);
+    this.group.add(buildHubs(world));
+  }
+
+  /** A knee-high trail marker beside the tread. */
+  private signpost(track: Track, s: number, text: string, colour: string): void {
+    const p = P();
+    track.pointAt(s, p);
+    const [x, z] = this.side(p, track.widthAt(s) + 0.75);
+    const y = this.world.heightAt(x, z);
+    this.add(this.log(new THREE.Vector3(x, y - 0.2, z), new THREE.Vector3(x, y + 0.75, z), 0.035, 8), this.wood);
+    const tex = clothTexture(
+      (ctx, w, h) => {
+        ctx.fillStyle = colour;
+        ctx.fillRect(0, 0, w, h);
+        ctx.fillStyle = '#f4f2ec';
+        ctx.font = `700 ${h * 0.5}px "Helvetica Neue", Helvetica, Arial, sans-serif`;
+        ctx.textAlign = 'center';
+        ctx.textBaseline = 'middle';
+        ctx.fillText(text, w / 2, h * 0.54, w * 0.9);
+      },
+      256,
+      80,
+    );
+    const board = this.add(new THREE.PlaneGeometry(0.8, 0.25), new THREE.MeshStandardMaterial({ map: tex, side: THREE.DoubleSide, roughness: 0.7 }));
+    board.position.set(x - p.tx * 0.05, y + 0.72, z - p.tz * 0.05);
+    board.rotation.y = Math.atan2(-p.tx, -p.tz);
+  }
+
+  /** Asphalt laid over the uplift road, with a painted line down each edge. */
+  private buildTarmac(road: Track): void {
+    const p = P();
+    const rnd = mulberry32(91);
+    const tex = clothTexture(
+      (ctx, w, h) => {
+        ctx.fillStyle = '#3b3c3e';
+        ctx.fillRect(0, 0, w, h);
+        for (let i = 0; i < 2600; i++) {
+          const v = 35 + Math.floor(rnd() * 55);
+          ctx.fillStyle = `rgb(${v},${v},${v + 2})`;
+          ctx.fillRect(rnd() * w, rnd() * h, 2, 2);
+        }
+        ctx.fillStyle = '#c9c8c2';
+        ctx.fillRect(w * 0.04, 0, w * 0.022, h);
+        ctx.fillRect(w * 0.938, 0, w * 0.022, h);
+      },
+      256,
+      256,
+    );
+    tex.wrapT = THREE.RepeatWrapping;
+    const mat = new THREE.MeshStandardMaterial({ map: tex, roughness: 0.82, polygonOffset: true, polygonOffsetFactor: -3, polygonOffsetUnits: -3 });
+    const cols = 12;
+    const pos: number[] = [];
+    const uv: number[] = [];
+    const idx: number[] = [];
+    let rows = 0;
+    for (let s = 0; s <= road.length; s += 0.6, rows++) {
+      road.pointAt(s, p);
+      const w = road.widthAt(s);
+      for (let c = 0; c <= cols; c++) {
+        const [x, z] = this.side(p, w * (1 - (2 * c) / cols));
+        pos.push(x, this.world.heightAt(x, z) + 0.035, z);
+        uv.push(c / cols, s / 5);
+      }
+    }
+    for (let r = 0; r < rows - 1; r++) {
+      for (let c = 0; c < cols; c++) {
+        const a = r * (cols + 1) + c;
+        idx.push(a, a + 1, a + cols + 1, a + 1, a + cols + 2, a + cols + 1);
+      }
+    }
+    const geo = new THREE.BufferGeometry();
+    geo.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
+    geo.setAttribute('uv', new THREE.Float32BufferAttribute(uv, 2));
+    geo.setIndex(idx);
+    geo.computeVertexNormals();
+    this.add(geo, mat).castShadow = false;
   }
 
   update(camera: THREE.Vector3, detail: number): void {
@@ -207,6 +286,7 @@ export class Scenery {
 
     // Bridges: cross planks on two stringers, with legs down into the gully.
     for (const b of track.bridges) {
+      if (b.open) continue;
       for (let s = b.s0 + 0.1; s < b.s1; s += 0.17) {
         track.pointAt(s, p);
         const g = new THREE.BoxGeometry(2 * track.widthAt(s) + 0.1 + rnd() * 0.12, 0.05, 0.15);
@@ -258,7 +338,7 @@ export class Scenery {
       }
     }
     // Dead snags standing bare and silver on the open hill.
-    if (this.world.level.theme.outcrops) {
+    if (this.world.level.theme.outcrops && !this.world.level.theme.desert) {
       for (let i = 0; i < track.length / 8; i++) {
         const s = rnd() * track.length;
         track.pointAt(s, p);
@@ -423,14 +503,26 @@ export class Scenery {
     const track = this.world.track;
     this.gantry(track, 1.2, 'START', '#23272a', '#f2f0ea');
     this.gantry(track, track.length, 'FINISH', '#e9e6dd', '#1b1d1e');
+    this.splitPosts(track);
+  }
+
+  /** Splits are just a timing post each side with a numbered board and a pennant. */
+  private splitPosts(track: Track): void {
     const p = P();
-    // Splits are just a timing post each side with a numbered board.
+    const flag = new THREE.MeshStandardMaterial({ color: 0xf0c419, side: THREE.DoubleSide, roughness: 0.8 });
+    const pennant = new THREE.BufferGeometry();
+    pennant.setAttribute('position', new THREE.Float32BufferAttribute([0, 0, 0, 0, -0.32, 0, 0.55, -0.16, 0], 3));
+    pennant.computeVertexNormals();
     track.checkpoints.forEach((s, i) => {
       track.pointAt(s, p);
       for (const side of [-1, 1]) {
         const [x, z] = this.side(p, side * (track.widthAt(s) + 0.55));
-        const y = track.heightAt(x, z);
-        this.add(this.log(new THREE.Vector3(x, y - 0.2, z), new THREE.Vector3(x, y + 1.35, z), 0.03), this.wood);
+        const y = this.world.heightAt(x, z);
+        this.add(this.log(new THREE.Vector3(x, y - 0.2, z), new THREE.Vector3(x, y + 1.9, z), 0.03), this.wood);
+        const f = this.add(pennant, flag);
+        f.position.set(x, y + 1.9, z);
+        // Flying outwards, away from the tread.
+        f.rotation.y = Math.atan2(p.tx, p.tz) + (side > 0 ? 0 : Math.PI);
         const tex = clothTexture(
           (ctx, w, h) => {
             ctx.fillStyle = '#f0c419';

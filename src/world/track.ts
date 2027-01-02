@@ -9,7 +9,7 @@
  */
 import { clamp, fbm, lerp, rootField, smoothstep, stoneField, vnoise } from './noise';
 
-export type SurfaceKind = 'hardpack' | 'loose' | 'rock' | 'roots' | 'wood' | 'offtrack';
+export type SurfaceKind = 'hardpack' | 'loose' | 'rock' | 'roots' | 'wood' | 'offtrack' | 'tarmac';
 
 export interface Surface {
   kind: SurfaceKind;
@@ -26,8 +26,9 @@ export const SURFACES: Record<SurfaceKind, Surface> = {
   roots: { kind: 'roots', mu: 0.8, rr: 0.024 },
   wood: { kind: 'wood', mu: 0.9, rr: 0.011 },
   offtrack: { kind: 'offtrack', mu: 0.72, rr: 0.07 },
+  tarmac: { kind: 'tarmac', mu: 1.1, rr: 0.008 },
 };
-const SURFACE_ORDER: SurfaceKind[] = ['hardpack', 'loose', 'rock', 'roots', 'wood', 'offtrack'];
+const SURFACE_ORDER: SurfaceKind[] = ['hardpack', 'loose', 'rock', 'roots', 'wood', 'offtrack', 'tarmac'];
 
 export interface Feature {
   kind: 'rollers' | 'table' | 'gap' | 'drop' | 'kicker' | 'steps' | 'dip' | 'roll';
@@ -36,6 +37,8 @@ export interface Feature {
   h: (x: number) => number;
   /** Distance into the feature of the take-off lip, if any. */
   lip?: number;
+  /** Length of open air in a gap jump. */
+  open?: number;
   /** Built from bedrock rather than dirt and timber. */
   rock?: boolean;
 }
@@ -76,6 +79,19 @@ function descend(H: number, angleDeg: number, rKnuckle = 2.5, rRunout = 9): { le
   };
 }
 
+/** Height of one band of rock in the canyon walls (m). */
+const STRATUM = 6;
+
+function canyonWalls(x: number, z: number, depth: number, seed: number): number {
+  // The spine wanders and the walls are ragged, so neither edge runs straight.
+  const u = Math.abs(x + 4 * vnoise(z / 60, 0.7, seed + 51) + 3 * vnoise(z / 17, x / 17, seed + 52));
+  const fall = -depth * smoothstep(23, 48, u);
+  const wall = depth * 1.8 * smoothstep(62, 110, u) * (1 + 0.35 * fbm(x / 60, z / 60, 3, seed + 53));
+  // Flat ledges and sheer faces, as layered sandstone weathers.
+  const k = (fall + wall) / STRATUM;
+  return STRATUM * (Math.floor(k) + smoothstep(0.6, 1, k - Math.floor(k)));
+}
+
 /** n sinusoidal rollers. */
 export function rollers(n: number, wavelength: number, amp: number): Feature {
   return {
@@ -85,8 +101,15 @@ export function rollers(n: number, wavelength: number, amp: number): Feature {
   };
 }
 
+/** How much bigger jumps and drops are built than the figures the trails are written in. */
+const JUMP_SIZE = 1.35;
+const DECK_SIZE = 1.25;
+const DROP_SIZE = 1.25;
+
 /** Tabletop jump: curved take-off, flat deck, knuckle and landing ramp. Big ones want big knuckle and run-out radii. */
 export function table(H: number, lipDeg: number, deck: number, landDeg: number, knuckle = 2.5, runout = 9): Feature {
+  H *= JUMP_SIZE;
+  deck *= DECK_SIZE;
   const up = riseArc(H, lipDeg);
   const down = descend(H, landDeg, knuckle, runout);
   return {
@@ -99,6 +122,9 @@ export function table(H: number, lipDeg: number, deck: number, landDeg: number, 
 
 /** Gap jump: take-off, open gap, then a landing mound. */
 export function gap(H: number, lipDeg: number, gapLen: number, landH: number, landDeg: number, knuckle = 2.5, runout = 9): Feature {
+  H *= JUMP_SIZE;
+  landH *= JUMP_SIZE;
+  gapLen *= DECK_SIZE;
   const up = riseArc(H, lipDeg);
   const down = descend(landH, landDeg, knuckle, runout);
   const cliff = 0.35;
@@ -113,6 +139,7 @@ export function gap(H: number, lipDeg: number, gapLen: number, landH: number, la
     kind: 'gap',
     len: e + down.len,
     lip: up.len,
+    open: gapLen,
     h: (x) => {
       if (x < a) return up.h(x);
       if (x < b) return H * (1 - (x - a) / cliff);
@@ -126,6 +153,9 @@ export function gap(H: number, lipDeg: number, gapLen: number, landH: number, la
 
 /** Drop: the trail eases up onto a ledge that ends in a near-vertical step. */
 export function drop(H: number, runIn: number, rock = false): Feature {
+  H *= DROP_SIZE;
+  // A longer run-in too, so building up to the taller ledge is never a climb.
+  runIn *= DROP_SIZE;
   const flat = 2.5;
   const wall = 0.22;
   return {
@@ -191,6 +221,11 @@ export interface TerrainParams {
   bigLen: number;
   detailAmp: number;
   valley: number;
+  /**
+   * Desert canyon: the trail keeps to a spine, cut away on both sides by terraced cliffs this deep (m),
+   * with the far wall of the canyon rising beyond. Trails on it must stay within about 15 m of x = 0.
+   */
+  canyon?: number;
   /** Levelled clearings cut into the hill. */
   pads?: Pad[];
 }
@@ -233,6 +268,8 @@ export interface Bridge {
   s0: number;
   s1: number;
   depth: number;
+  /** A bare chasm with sheer sides and no planks. */
+  open?: boolean;
 }
 
 interface Marks {
@@ -277,10 +314,14 @@ export class TrackBuilder {
     return this.s;
   }
 
+  /** Features sit `at` metres along; the straight stretches, and later ones shift, if they need more room. */
   straight(len: number, feats: [number, Feature][] = [], wander = 0): this {
+    let end = -Infinity;
     for (const [at, f] of feats) {
-      if (at + f.len > len + 1e-6) throw new Error(`feature ${f.kind} overruns straight (${at}+${f.len.toFixed(1)} > ${len})`);
-      this.feats.push({ s: this.s + at, f });
+      const from = Math.max(at, end + 5);
+      this.feats.push({ s: this.s + from, f });
+      end = from + f.len;
+      len = Math.max(len, end + 2);
     }
     this.segs.push({ len, kappa: 0, bank: 0, wander });
     this.s += len;
@@ -324,8 +365,16 @@ export class TrackBuilder {
     return this;
   }
 
+  /** A gap jump over a chasm: fall short and there is nothing underneath. */
+  chasm(runUp: number, f: Feature, depth: number): this {
+    const lip = this.s + runUp + f.lip!;
+    // The gap starts just past the lip and ends where the landing face rises.
+    this.bridges.push({ s0: lip + 0.4, s1: lip + 0.4 + f.open!, depth, open: true });
+    return this.straight(runUp + f.len + 2, [[runUp, f]]);
+  }
+
   /** Position and heading at the end of what has been laid so far. */
-  private pose(): { x: number; z: number; th: number } {
+  pose(): { x: number; z: number; th: number } {
     let { x, z, heading: th } = this.opts.origin ?? { x: 0, z: 0, heading: 0 };
     for (const { len, kappa } of this.segs) {
       const next = th + kappa * len;
@@ -613,6 +662,11 @@ export class Track {
     for (const [k, v] of cells) this.grid.set(k, Int32Array.from(v));
   }
 
+  /** Fall-line gradient of the hill this trail is cut into. */
+  get fall(): number {
+    return this.terrain.slope;
+  }
+
   /** The mountainside before any trail is cut: the hill, with its clearings levelled. */
   natural(x: number, z: number): number {
     let h = this.hill(x, z);
@@ -629,7 +683,8 @@ export class Track {
   private hill(x: number, z: number): number {
     const T = this.terrain;
     return (
-      -T.slope * z +
+      (T.canyon ? canyonWalls(x, z, T.canyon, T.seed) : 0) -
+      T.slope * z +
       T.valley * x * x +
       T.bigAmp * fbm(x / T.bigLen, z / T.bigLen, 3, T.seed) +
       T.bigAmp * 3 * vnoise(x / (T.bigLen * 3.1) + 9.1, z / (T.bigLen * 3.1) - 4.2, T.seed + 99)
@@ -741,7 +796,8 @@ export class Track {
   /** Depth of the gully under a bridge at s (0 away from bridges). */
   gullyAt(s: number): number {
     for (const b of this.bridges) {
-      if (s > b.s0 - 1 && s < b.s1 + 1) return b.depth * smoothstep(b.s0, b.s0 + 2.2, s) * (1 - smoothstep(b.s1 - 2.2, b.s1, s));
+      const edge = b.open ? 0.5 : 2.2;
+      if (s > b.s0 - 1 && s < b.s1 + 1) return b.depth * smoothstep(b.s0, b.s0 + edge, s) * (1 - smoothstep(b.s1 - edge, b.s1, s));
     }
     return 0;
   }

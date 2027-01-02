@@ -105,14 +105,22 @@ export class Ui {
   buildMenu(info: { length: number; drop: number }[]): void {
     const host = $('levels');
     host.innerHTML = '';
+    const columns = new Map<string, HTMLElement>();
+    // Free riding first, then the races from the easiest up.
+    for (const name of ['Free ride', 'Green and blue', 'Red', 'Black', 'Canyon']) {
+      const column = el('section', 'group');
+      column.append(el('h2', '', name));
+      columns.set(name, column);
+      host.append(column);
+    }
     this.trails = this.levels.map((lv, i) => {
       const button = el('button', 'trail');
       const meta = el('div', 'meta');
       button.append(el('span', `grade ${lv.grade}`), el('span', 'name', lv.name), meta);
       button.addEventListener('click', () => this.setLevel(i));
       button.addEventListener('dblclick', () => this.onLevelStart(i));
-      host.append(button);
-      return { button, meta, info: info[i] ? `${lv.difficulty}. ${Math.round(info[i].length)} m long, ${Math.round(info[i].drop)} m down` : `${lv.difficulty}. Free riding, no clock` };
+      columns.get(lv.group)!.append(button);
+      return { button, meta, info: info[i] ? `${lv.difficulty}. ${Math.round(info[i].length)} m, ${Math.round(info[i].drop)} m down` : `Five trails, no clock needed` };
     });
   }
 
@@ -187,6 +195,11 @@ export class Ui {
   /** Riding readouts mean nothing from the back of a truck. */
   uplift(on: boolean): void {
     $('hud').classList.toggle('uplift', on);
+  }
+
+  /** A trail centre only shows the clock while a trail is being timed. */
+  timing(on: boolean): void {
+    $('hud').classList.toggle('free', !on);
   }
 
   showReplay(on: boolean): void {

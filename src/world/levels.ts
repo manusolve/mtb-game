@@ -1,3 +1,4 @@
+import { redMesa, vulture, widowmaker } from './canyon';
 import { type Centre, type Grade, buildCentre } from './centre';
 import { layJumpLine } from './jumpline';
 import { type Track, TrackBuilder, dip, drop, gap, roll, rollers, steps, table } from './track';
@@ -37,13 +38,49 @@ export interface Theme {
   outcrops: number;
   farMountains: number;
   snow: number;
+  /** Red rock country: banded cliffs and only the odd bit of scrub. */
+  desert?: boolean;
 }
+
+/** Which column of the trail menu a trail is listed in. */
+export type Group = 'Green and blue' | 'Red' | 'Black' | 'Canyon' | 'Free ride';
+
+const CANYON: Theme = {
+  skyTop: 0x1d5aa8,
+  skyHorizon: 0xf4d3ac,
+  clouds: 0.18,
+  fog: 0xe2b48c,
+  haze: 0.0022,
+  sunColor: 0xffd4a4,
+  sunIntensity: 6.2,
+  sunDir: [-0.5, 0.48, 0.5],
+  ambient: 1.35,
+  exposure: 1,
+  dirt: 0xe08a58,
+  litter: 0xd28a5c,
+  turf: 0xd0a070,
+  rock: 0xcc7450,
+  dust: 0xc07a4c,
+  grassiness: 0.06,
+  stoniness: 0.9,
+  grassTint: 0xc8a468,
+  hillForest: 0,
+  speciesMix: 0.5,
+  foliage: [0xa8a478, 0xd0c088],
+  rockDensity: 0.7,
+  scrub: [0x7c7a48, 0xb09458],
+  outcrops: 1,
+  farMountains: 0x9c5844,
+  snow: 0,
+  desert: true,
+};
 
 export interface LevelDef {
   id: string;
   name: string;
   difficulty: string;
   grade: Grade | 'centre';
+  group: Group;
   description: string;
   /** Medal times in seconds: gold, silver, bronze. */
   medals: [number, number, number];
@@ -197,7 +234,7 @@ function blackRidge(): Track {
   // The gap, compression, straight into the steepest garden.
   b.surface('hardpack').width(1.3).turn(46, 20, 0.7);
   b.straight(64, [
-    [12, gap(1.4, 24, 4.5, 1.2, 27)],
+    [12, gap(1.1, 24, 3.6, 0.9, 27)],
     [45, dip(0.5, 12)],
   ]);
   b.width(0.9).surface('rock').rough(0.12).turn(34, 21, 0).straight(52, [], 1 / 38);
@@ -279,7 +316,7 @@ function foxglove(): Track {
 /** Red jump line: a machine-built run of big tabletops, gaps and step-downs, each landing rolling into the next lip. */
 function skyline(): Track {
   const b = new TrackBuilder({
-    terrain: { seed: 83, slope: 0.19, bigAmp: 1.3, bigLen: 170, detailAmp: 0.35, valley: 0.0001 },
+    terrain: { seed: 83, slope: 0.24, bigAmp: 1.3, bigLen: 170, detailAmp: 0.35, valley: 0.0001 },
     halfWidth: 2.1,
     blendWidth: 6,
     chatter: 0.002,
@@ -295,6 +332,7 @@ const ALL: LevelDef[] = [
     name: 'Bluebell Run',
     difficulty: 'Red',
     grade: 'red',
+    group: 'Red',
     description: 'A smooth, fast flow trail through summer woods. Big berms, rollers, friendly jumps and two small drops. No rock gardens, no roots.',
     medals: [68, 78, 94],
     seed: 3,
@@ -333,6 +371,7 @@ const ALL: LevelDef[] = [
     name: 'Pinewood Flow',
     difficulty: 'Black diamond',
     grade: 'black',
+    group: 'Black',
     description: 'Hand-cut singletrack through old pines. Roots, two rock gardens and a run of drops, with sweeping corners and built jumps to catch your breath on.',
     medals: [94, 108, 126],
     seed: 1,
@@ -371,6 +410,7 @@ const ALL: LevelDef[] = [
     name: 'Black Ridge',
     difficulty: 'Double black diamond',
     grade: 'double',
+    group: 'Black',
     description: 'Off an exposed ridge and straight down. Rock steps, blind rolls, three stacked drops, off-camber roots and a gap you have to commit to.',
     medals: [96, 110, 130],
     seed: 2,
@@ -410,6 +450,7 @@ const ALL: LevelDef[] = [
     name: 'Meadow Mile',
     difficulty: 'Green',
     grade: 'green',
+    group: 'Green and blue',
     description: 'A wide, gentle cruise across open pasture and light woodland. Long bends and soft rollers. Learn to steer and brake here.',
     medals: [70, 82, 100],
     seed: 4,
@@ -448,6 +489,7 @@ const ALL: LevelDef[] = [
     name: 'Foxglove Trail',
     difficulty: 'Blue',
     grade: 'blue',
+    group: 'Green and blue',
     description: 'Smooth trail with tighter berms, rollers, small tabletops, one little drop and a short run of roots.',
     medals: [74, 88, 108],
     seed: 5,
@@ -486,8 +528,9 @@ const ALL: LevelDef[] = [
     name: 'Skyline Jump Line',
     difficulty: 'Red jump line',
     grade: 'jump',
+    group: 'Red',
     description: 'Ten big tabletops and two gaps, each landing rolling into the next lip, joined by wide berms. Hold your speed and let it flow.',
-    medals: [74, 86, 106],
+    medals: [90, 104, 126],
     seed: 6,
     theme: {
       skyTop: 0x3f6fae,
@@ -519,10 +562,46 @@ const ALL: LevelDef[] = [
     },
     build: skyline,
   },
+  {
+    id: 'redmesa',
+    name: 'Red Mesa',
+    difficulty: 'Double black diamond',
+    grade: 'double',
+    group: 'Canyon',
+    description: 'Down a sandstone spine with the canyon either side. Rock drops, a steep roll and one gap over nothing.',
+    medals: [80, 92, 110],
+    seed: 8,
+    theme: CANYON,
+    build: redMesa,
+  },
+  {
+    id: 'widowmaker',
+    name: 'Widowmaker',
+    difficulty: 'Triple black diamond',
+    grade: 'triple',
+    group: 'Canyon',
+    description: 'A knife-edge ridge. Two canyon gaps, near-vertical rolls and drops that keep growing.',
+    medals: [80, 92, 110],
+    seed: 9,
+    theme: { ...CANYON, sunDir: [0.55, 0.42, 0.45], skyHorizon: 0xf2bc94, fog: 0xd89c78 },
+    build: widowmaker,
+  },
+  {
+    id: 'vulture',
+    name: "Vulture's Drop",
+    difficulty: 'Triple black diamond',
+    grade: 'triple',
+    group: 'Canyon',
+    description: 'The big one. Huge drops in threes, two long gaps and a final send. Full commitment or nothing.',
+    medals: [80, 92, 110],
+    seed: 10,
+    theme: { ...CANYON, sunDir: [-0.6, 0.3, 0.55], skyTop: 0x2a4c8c, skyHorizon: 0xf6b078, fog: 0xd08c68, sunColor: 0xffbc80 },
+    build: vulture,
+  },
 ];
 
 /** Easiest first. */
-export const LEVELS: LevelDef[] = ['meadow', 'foxglove', 'bluebell', 'skyline', 'pinewood', 'blackridge'].map((id) => ALL.find((l) => l.id === id)!);
+export const LEVELS: LevelDef[] = ['meadow', 'foxglove', 'bluebell', 'skyline', 'pinewood', 'blackridge', 'redmesa', 'widowmaker', 'vulture'].map((id) => ALL.find((l) => l.id === id)!);
 
 /** Free riding on a hill of its own: no clock, no start line, and a truck back to the top. */
 export const CENTRE: LevelDef = {
@@ -530,6 +609,7 @@ export const CENTRE: LevelDef = {
   name: 'Trail Centre',
   difficulty: 'Every grade',
   grade: 'centre',
+  group: 'Free ride',
   description: 'One hill, five trails and no clock. Pick any way down, then stop in the bottom clearing and the truck takes you back up.',
   medals: [0, 0, 0],
   seed: 7,

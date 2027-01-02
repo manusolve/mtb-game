@@ -26,7 +26,7 @@ export interface Terrain {
   obstacleAt?(x: number, z: number, radius: number, out: Obstacle, y?: number): boolean;
 }
 
-export type ObstacleKind = 'tree' | 'rock' | 'post' | 'soft';
+export type ObstacleKind = 'tree' | 'rock' | 'post' | 'truck' | 'soft';
 
 export interface Obstacle {
   nx: number;
@@ -56,7 +56,7 @@ export function neutralControls(): Controls {
   return { steer: 0, lean: 0, pedal: 0, brakeFront: 0, brakeRear: 0, pump: 0, flick: 0 };
 }
 
-export type CrashReason = 'fall' | 'impact' | 'otb' | 'sideways' | 'tree' | 'rock' | 'post' | 'out';
+export type CrashReason = 'fall' | 'impact' | 'otb' | 'sideways' | 'tree' | 'rock' | 'post' | 'truck' | 'out';
 
 export type SimEvent =
   | { type: 'takeoff' }
@@ -69,6 +69,8 @@ export type SimEvent =
       /** Highest the back tyre got above the take-off point (m). */
       height: number;
       whip: number;
+      /** Whole flips made: positive backwards, negative forwards. */
+      flips: number;
     }
   | { type: 'crash'; reason: CrashReason };
 
@@ -270,6 +272,11 @@ export class BikeSim {
   private spinHold = 0;
   private spinAngle: number | null = null;
   private airBase = 0;
+  /** Flip in progress: how far round (rad, + = backwards) and where it is meant to stop. */
+  private flip = 0;
+  private flipTarget: number | null = null;
+  private flipHold = 0;
+  private neutralAt = 0;
   private clock = 0;
   events: SimEvent[] = [];
 
@@ -298,7 +305,7 @@ export class BikeSim {
   private tyre = { x: 0, y: 0, z: 0 };
   private peak = 0;
   /** A landing waiting for the back wheel to come down before it can be measured. */
-  private pending: { impact: number; airTime: number; whip: number; wait: number } | null = null;
+  private pending: { impact: number; airTime: number; whip: number; flips: number; wait: number } | null = null;
   private flying = false;
   private nTmp = { x: 0, y: 1, z: 0 };
   private obs: Obstacle = { nx: 0, nz: 0, pen: 0 };
@@ -416,6 +423,8 @@ export class BikeSim {
     this.overload = 0;
     this.maxWhip = 0;
     this.whipAngle = this.exposure = this.slopePitch = this.spinHold = this.clock = 0;
+    this.flip = this.flipHold = this.neutralAt = 0;
+    this.flipTarget = null;
     this.spinAngle = null;
     this.fakie = false;
     this.speed = speed;
@@ -499,11 +508,12 @@ export class BikeSim {
     // --- Rider inputs -> actuators -------------------------------------------------------
     // Hands are unhurried at walking pace and quick at speed, and always ease into the new angle.
     this.clock += dt;
+    // Hands are unhurried at walking pace and quicker at speed, and always ease into the new angle.
     const pace = smoothstep(2, 9, this.speed);
     // Riding backwards everything answers late.
     const clumsy = this.fakie ? 0.3 : 1;
-    const quick = (5.5 + 8 * pace) * this.agility * clumsy;
-    const ease = (c.steer - this.steerIn) * (1 - Math.exp((-dt * this.agility * clumsy) / (0.09 - 0.082 * pace)));
+    const quick = (5 + 6.5 * pace) * this.agility * clumsy;
+    const ease = (c.steer - this.steerIn) * (1 - Math.exp((-dt * this.agility * clumsy) / (0.095 - 0.075 * pace)));
     this.steerIn += clamp(ease, -quick * dt, quick * dt);
     const brakeF = clamp(c.brakeFront, 0, 1);
     const brakeR = clamp(c.brakeRear, 0, 1);
@@ -530,7 +540,9 @@ export class BikeSim {
     const ky = fz * sx - fx * sz;
     const kz = -fy * sx;
     const lean = Math.atan2(ux * sx + uz * sz, ux * kx + uy * ky + uz * kz);
-    this.leanAngle = lean;
+    // Mid-flip "which way is up" means nothing.
+    const flipping = this.flipTarget !== null && Math.abs(this.flipTarget - this.flip) > 0.5;
+    this.leanAngle = flipping ? 0 : lean;
     const vf = this.vx * hx + this.vz * hz;
     const speed = Math.hypot(this.vx, this.vy, this.vz);
     this.speed = speed;
@@ -733,7 +745,7 @@ export class BikeSim {
     let raw = 0;
     if (vh > 1.5) raw = Math.atan2(this.vz * hx - this.vx * hz, this.vx * hx + this.vz * hz);
     // Counted on past half a turn in the air, so a spin reads as one.
-    const whip = vh <= 1.5 ? 0 : grounded ? wrap(raw) : this.whipAngle + wrap(raw - this.whipAngle);
+    const whip = flipping ? this.whipAngle : vh <= 1.5 ? 0 : grounded ? wrap(raw) : this.whipAngle + wrap(raw - this.whipAngle);
     this.whipAngle = whip;
     const slip = wrap(raw - (this.fakie ? Math.PI : 0));
     // On the ground an unasked-for slide is caught with hips and bars. Flicking or yanking the rear
@@ -749,8 +761,19 @@ export class BikeSim {
       this.airBase = base;
       this.spinHold = 0;
       this.spinAngle = null;
+      this.flip = this.flipHold = 0;
+      this.flipTarget = null;
     }
-    if (air > 0.01) {
+    if (Math.abs(leanIn) < 0.5) this.neutralAt = this.clock;
+    if (this.flying) this.updateFlip(dt, leanIn, wPitch);
+    if (air > 0.01 && flipping) {
+      // Hands and hips only steady the other two axes while the bike goes over.
+      const rate = clamp(((this.flipTarget! - this.flip) / Math.max(0.25, Math.min(this.landIn, 1.1) - 0.1)) * 1.5, -8.5, 8.5);
+      tPitch = clamp((-rate - wPitch) * this.iPitch * 18, -900, 900) * air;
+      tRoll = -clamp(135 * wRoll, -420, 420) * air;
+      tYaw = -clamp(112 * wYaw, -360, 360) * air;
+      this.spotLanding(dt);
+    } else if (air > 0.01) {
       // Air help: firmer hands and hips, and less of the rider's own pitch input.
       const help = this.airHelp ? 1.8 : 1;
       const rel = whip - base;
@@ -826,6 +849,22 @@ export class BikeSim {
    * held until the back wheel follows it, and the first frame of contact is wound back to the instant
    * the tyre met the ground.
    */
+  /**
+   * Holding the stick all the way back or forward in the air commits to a flip, if there is air for one.
+   * It has to be pushed there for this jump: a rider already hanging off the back down a steep is not asking.
+   */
+  private updateFlip(dt: number, lean: number, wPitch: number): void {
+    this.flip -= wPitch * dt;
+    const full = Math.abs(lean) > 0.9 && this.clock - this.neutralAt < this.airTime + 0.4;
+    const way = lean < 0 ? 1 : -1;
+    this.flipHold = full ? this.flipHold + dt : 0;
+    if (this.flipTarget === null) {
+      if (this.flipHold > 0.1 && this.landIn > 0.6) this.flipTarget = way * 2 * Math.PI;
+    } else if (full && way * this.flipTarget > 0 && Math.abs(this.flipTarget - this.flip) < 1 && this.landIn > 0.8) {
+      this.flipTarget += way * 2 * Math.PI;
+    }
+  }
+
   private measureJump(dt: number, bothOff: boolean, whip: number): void {
     const { rear, tyre, takeoff } = this;
     // A wheel can be flagged as down for a step before it carries anything; its contact point is stale until then.
@@ -855,9 +894,14 @@ export class BikeSim {
         this.crash('sideways');
         return;
       }
+      // Come down well short of, or past, a whole turn and there is no saving it.
+      if (this.flipTarget !== null && Math.abs(wrap(this.flip)) > 1.2) {
+        this.crash('fall');
+        return;
+      }
       const n = rear.grounded ? rear : this.front;
       const closing = Math.max(0, -(this.vx * n.nx + this.vy * n.ny + this.vz * n.nz));
-      this.pending = { impact: closing, airTime: this.airTime, whip: this.maxWhip, wait: 0 };
+      this.pending = { impact: closing, airTime: this.airTime, whip: this.maxWhip, flips: Math.round(this.flip / (2 * Math.PI)), wait: 0 };
       this.flying = false;
       // Only real jumps: chatter over steps needs the suspension quick to recover.
       if (this.airTime > 0.3) this.settle = SETTLE;
@@ -871,7 +915,7 @@ export class BikeSim {
         const dx = tyre.x - this.vx * into - takeoff.x;
         const dy = tyre.y - this.vy * into - takeoff.y;
         const dz = tyre.z - this.vz * into - takeoff.z;
-        this.events.push({ type: 'land', impact: p.impact, airTime: p.airTime, distance: Math.hypot(dx, dy, dz), height: this.peak, whip: p.whip });
+        this.events.push({ type: 'land', impact: p.impact, airTime: p.airTime, distance: Math.hypot(dx, dy, dz), height: this.peak, whip: p.whip, flips: p.flips });
         this.pending = null;
       } else return;
     }
@@ -1258,8 +1302,8 @@ export class BikeSim {
   private checkCrash(dt: number, totalN: number): void {
     const t = this.terrain;
     const p = this.nTmp;
-    // Upside down: there is no riding out of that.
-    if (this.uy < -0.2) {
+    // Upside down: there is no riding out of that. Passing through it mid-flip is another matter.
+    if (this.uy < -0.2 && !(this.flipTarget !== null && !this.rear.grounded && !this.front.grounded)) {
       this.crash('fall');
       return;
     }
@@ -1280,7 +1324,7 @@ export class BikeSim {
     // Sustained overload: the hit goes into the rider. Bent legs take a good deal more than legs
     // that have already folded as far as they go.
     const left = smoothstep(S_MIN, S_MIN + 0.18, this.s);
-    if (totalN > (10.5 + 9 * left) * (this.airHelp ? 1.3 : 1) * this.M * G) this.overload += dt;
+    if (totalN > (13 + 10.5 * left) * (this.airHelp ? 1.5 : 1) * this.M * G) this.overload += dt;
     else this.overload = 0;
     if (this.overload > 0.012) {
       this.crash('impact');
@@ -1349,7 +1393,7 @@ export class BikeSim {
     this.vx = v.x;
     this.vy = v.y;
     this.vz = v.z;
-    if (reason === 'tree' || reason === 'rock' || reason === 'post') {
+    if (reason === 'tree' || reason === 'rock' || reason === 'post' || reason === 'truck') {
       // The front wheel stops; what is left of the momentum swings the back end round.
       const vn = this.vx * this.obs.nx + this.vz * this.obs.nz;
       this.vx -= 1.15 * vn * this.obs.nx;

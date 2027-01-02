@@ -175,6 +175,11 @@ export class Painter {
     w[1] = litter / sum;
     w[2] = turf / sum;
     w[3] = rock / sum;
+    // Bands of darker and paler stone down the canyon walls.
+    if (th.desert) {
+      const band = track.natural(x, z) + track.fall * z;
+      tone *= 1 + 0.2 * Math.sin(band * 0.9) * Math.sin(band * 0.23 + 1) * smoothstep(8, 16, near ? L.d : 16);
+    }
     return tone;
   }
 }
