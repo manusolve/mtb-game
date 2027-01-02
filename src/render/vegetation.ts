@@ -263,7 +263,6 @@ export class Vegetation {
     const leafMat = foliageMaterial(leafMap, 0.05, 0.5);
     const woodMat = new THREE.MeshStandardMaterial({ map: groundTextures().bark, roughness: 0.95, color: 0xa89a8c });
     const far = models.map((m) => ({ geo: impostorGeometry(m), mat: foliageMaterial(bakeImpostor(renderer, m, leafMap), 0, 0.4, true) }));
-    const p = { x: 0, y: 0, z: 0, tx: 0, tz: 0 };
 
     const a = new THREE.Color(theme.foliage[0]);
     const b = new THREE.Color(theme.foliage[1]);
@@ -285,19 +284,18 @@ export class Vegetation {
       return mesh;
     };
 
-    const buckets = new Map<number, Tree[]>();
+    const buckets = new Map<string, Tree[]>();
     for (const t of world.trees) {
-      const k = Math.floor(t.s / TREE_BUCKET) * 2 + (t.near ? 0 : 1);
+      // By patch of ground, so the level of detail follows the camera whichever trail planted the tree.
+      const k = `${Math.floor(t.x / TREE_BUCKET)},${Math.floor(t.z / TREE_BUCKET)},${t.near ? 0 : 1}`;
       const list = buckets.get(k);
       if (list) list.push(t);
       else buckets.set(k, [t]);
     }
     for (const [key, all] of buckets) {
-      const near = key % 2 === 0;
-      const lod: Lod = { x: 0, z: 0, near: [], far: [] };
-      world.track.pointAt((Math.floor(key / 2) + 0.5) * TREE_BUCKET, p);
-      lod.x = p.x;
-      lod.z = p.z;
+      const [cx, cz, far_] = key.split(',').map(Number);
+      const near = far_ === 0;
+      const lod: Lod = { x: (cx + 0.5) * TREE_BUCKET, z: (cz + 0.5) * TREE_BUCKET, near: [], far: [] };
       models.forEach((model, sp) => {
         const list = all.filter((t) => t.species === sp);
         if (!list.length) return;
@@ -316,8 +314,7 @@ export class Vegetation {
   }
 
   private buildUndergrowth(world: World, theme: Theme): void {
-    const track = world.track;
-    const painter = new Painter(track, theme);
+    const painter = new Painter(world, theme);
     const rnd = mulberry32(world.level.seed * 31 + 5);
     const p = { x: 0, y: 0, z: 0, tx: 0, tz: 0 };
     const w = [0, 0, 0, 0];
@@ -365,17 +362,19 @@ export class Vegetation {
     const nv = new THREE.Vector3();
     const n = { x: 0, y: 1, z: 0 };
     const item = (x: number, y: number, z: number, scale: number, c: THREE.Color): Item => {
-      track.normalAt(x, z, n);
+      world.normalAt(x, z, n);
       qn.setFromUnitVectors(up, nv.set(n.x, n.y, n.z).lerp(up, 0.3).normalize());
       q.setFromAxisAngle(up, rnd() * 6.3).premultiply(qn);
       return { m: new THREE.Matrix4().compose(new THREE.Vector3(x, y, z), q, new THREE.Vector3(scale, scale * (0.75 + rnd() * 0.6), scale)), c };
     };
-    for (let s0 = track.sMin; s0 < track.sMax - 1; s0 += GRASS_BUCKET) {
+    // A trail centre has several times the trail, so each metre of it is planted more thinly.
+    const dense = world.centre ? 0.45 : 1;
+    for (const track of world.tracks) for (let s0 = track.sMin; s0 < track.sMax - 1; s0 += GRASS_BUCKET) {
       const grass: Item[] = [];
       const ferns: Item[] = [];
       const bushes: Item[] = [];
       const thicket: Item[] = [];
-      for (let i = 0; i < 2300; i++) {
+      for (let i = 0; i < 2300 * dense; i++) {
         const s = s0 + rnd() * GRASS_BUCKET;
         const u = rnd();
         const hw = track.widthAt(s);
@@ -383,8 +382,9 @@ export class Vegetation {
         track.pointAt(s, p);
         const x = p.x + p.tz * t;
         const z = p.z - p.tx * t;
-        const y = track.heightAt(x, z);
+        const y = world.heightAt(x, z);
         if (track.gullyAt(s) > 0.1 && Math.abs(t) < hw + 1.5) continue;
+        if (world.centre && !world.clear(x, z, 0.2, track)) continue;
         painter.at(x, z, 1, true, w);
         if (rnd() < w[2] * 1.7 - 0.08) {
           const edge = Math.min(1, 0.45 + (Math.abs(t) - hw) * 0.4);
@@ -394,8 +394,8 @@ export class Vegetation {
         }
       }
       // Bushes: low ones hugging the trail, a deep thicket behind them.
-      for (let i = 0; i < 330; i++) {
-        const close = i < 120;
+      for (let i = 0; i < 330 * dense; i++) {
+        const close = i < 120 * dense;
         const s = s0 + rnd() * GRASS_BUCKET;
         const hw = track.widthAt(s);
         const out = close ? 0.9 + rnd() * 5 : 4.5 + rnd() ** 1.4 * 34;
@@ -406,9 +406,10 @@ export class Vegetation {
         if (track.gullyAt(s) > 0.1 && out < 2) continue;
         if (vnoise(x / 7, z / 7, 131) + rnd() * 0.5 < 0.1) continue;
         if (track.distanceBrute(x, z) < hw + 0.8) continue;
+        if (world.centre && !world.clear(x, z, 0.8, track)) continue;
         const scale = close ? 0.3 + Math.min(0.6, out * 0.12) * (0.5 + rnd()) : 0.8 + rnd() * 1.2;
         const c = scrubA.clone().lerp(scrubB, Math.max(0, Math.min(1, 0.5 + 1.4 * vnoise(x / 11, z / 11, 133)))).multiplyScalar(0.8 + rnd() * 0.45);
-        (close ? bushes : thicket).push(item(x, track.heightAt(x, z) - 0.06, z, scale, c));
+        (close ? bushes : thicket).push(item(x, world.heightAt(x, z) - 0.06, z, scale, c));
       }
       track.pointAt(s0 + GRASS_BUCKET / 2, p);
       for (const [list, geo, mat, range] of [

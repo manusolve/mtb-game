@@ -36,9 +36,21 @@ agents to do the same.
 | No spring-back after landing | Done, tested |
 | Green, blue and red jump line trails | Done: six trails |
 | Rename to Mach Slapper | Done; the GitHub repository and folder are still `mtb-game` |
+| Trail centre | Done: playable, with truck uplift |
+| Multiplayer | Cancelled for now; never wired up, its dependency is removed |
+| Ragdoll joints bend the right way; body does not pass through the bike | Done, tested |
+| Whips past 80 degrees, 180s and 360s; backwards riding | Done, tested; needs a person with a controller |
+| Over the bars on steep ground; lean with the left stick | Done, tested |
+| Damage report after a crash | Done |
+| Replay | Done |
 
 ### Open problems
 
+- Over the bars, spins, backwards riding and the injury thresholds are tuned by scripts only.
+- The trail centre takes a few seconds to build on first open. Rocks beside the trails are not solid (only trees),
+  and the bike code's `post`, `rock` and `soft` obstacle kinds are still unused.
+- The uplift truck is a plain box model.
+- The test rider does not lean back or whip.
 - Six trails now load up front: about 21 s in software rendering (12 s for three).
 - Handling, the assists and the sense of speed still need a person with a real controller. Headless tests used a
   simulated pad.
@@ -300,3 +312,23 @@ Asked: change the name all over the project to Mach Slapper (it was Fall Line, p
   opened to look at it.
 - **Found:** on Windows, `npm test` fails to load any test when the shell's path starts with a lowercase `c:`.
   It did this before the rename too. Use `C:`.
+
+### 2027-01-02 Request: finish the trail centre, whips, backwards riding, physics, crashes, replay
+
+Asked: check the trail centre changes and finish them first; cancel multiplayer; ragdoll joints that bend
+correctly and do not pass through the bike; more realistic whips, past 80 degrees into 180s and 360s; backwards
+riding with inverted, difficult steering; going over the bars on steep ground; lean with the left stick; a damage
+report; a replay mode.
+
+- **Found in the merged trail centre work:** `npm run build` failed; nothing in the game or UI used the centre; the
+  jump line crossed over itself near the bottom; trails crossing each other met at different heights.
+- **Trail centre:** now on the menu, built on first use. One blended terrain, trail arches, free riding, truck
+  uplift. The centre's jump line ends two jumps sooner; crossings are graded level.
+- **Multiplayer:** `peerjs` removed and the menu text changed. There was no multiplayer code.
+- **Physics:** longer rearward weight shift; steep ground with weight forward removes the anti-endo help;
+  whip, spin and backwards riding; landing more than 60 degrees out of line crashes.
+- **Ragdoll:** knee, elbow, hip, shoulder and neck limits; collision with the wheels and frame.
+- **Checks:** build and tests pass, with new tests in `tests/moves.test.ts` and `tests/centre.test.ts`.
+  Headless Chrome screenshots of the centre, crash report, replay, a jump and the truck.
+- **Failed on the way:** having the test rider lean back on steeps caused new falls, so it was left as it was.
+  Hidden pits in the clearings (no ground mesh) were found in screenshots and fixed.

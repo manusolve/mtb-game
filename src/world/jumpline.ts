@@ -32,11 +32,12 @@ export function layJumpLine(b: TrackBuilder, finale = true): void {
   run(b, 10, rollers(5, 12, 0.6));
   b.turn(-100, R, 1);
   run(b, 12, booter(2.7, 8.5, 23), booter(2.8, 8.5, 23));
+  // The trail centre's hill runs out here: any more and the line has to loop back over itself.
+  if (!finale) return;
   b.turn(90, R, 1);
   b.checkpoint();
   b.forest(0.35);
   run(b, 12, booterGap(2.1, 2.9, 20), booter(2.8, 9, 23));
-  if (!finale) return;
   b.turn(-45, 30, 1);
   b.checkpoint();
   // The big one, then a last lap of honour.

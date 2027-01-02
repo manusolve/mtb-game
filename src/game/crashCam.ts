@@ -31,7 +31,8 @@ export class CrashCam {
     const y = world.heightAt(x, z) + 0.75;
     let bad = Math.abs(y - to.y) * 0.5;
     // Race tape hangs about a metre off the tread; don't set up right behind it.
-    if (world.track.locate(x, z, this.l) && Math.abs(this.l.d - world.track.widthAt(this.l.s) - 1.3) < 1) bad += 1.5;
+    const trail = world.nearest(x, z, this.l);
+    if (trail >= 0 && Math.abs(this.l.d - world.tracks[trail].widthAt(this.l.s) - 1.3) < 1) bad += 1.5;
     const n = 14;
     for (let i = 0; i <= n; i++) {
       const u = i / n;

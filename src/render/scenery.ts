@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import type { Theme } from '../world/levels';
+import type { Track } from '../world/track';
 import { fbm, mulberry32 } from '../world/noise';
 import type { World } from '../world/world';
 import { clothTexture, groundTextures } from './textures';
@@ -90,6 +91,8 @@ function rockMaterial(theme: Theme): THREE.MeshStandardMaterial {
 
 const P = (): { x: number; y: number; z: number; tx: number; tz: number } => ({ x: 0, y: 0, z: 0, tx: 0, tz: 0 });
 
+const GRADE_COLOURS: Record<string, string> = { green: '#2f9e4f', blue: '#2f74d0', red: '#d6402f', jump: '#e07a1f', black: '#1f55b5', double: '#c22a22' };
+
 /** Rocks, timberwork, course tape, gates and signs. */
 export class Scenery {
   readonly group = new THREE.Group();
@@ -102,9 +105,19 @@ export class Scenery {
     this.wood = new THREE.MeshStandardMaterial({ map: bark, color: 0xe0c8a4, roughness: 0.85 });
     this.barkMat = new THREE.MeshStandardMaterial({ map: bark, color: 0x9a8a7a, roughness: 0.95 });
     this.buildRocks();
-    this.buildTimber();
-    this.buildTape();
-    this.buildGates();
+    const centre = world.centre;
+    if (!centre) {
+      this.buildTimber(world.track);
+      this.buildTape(world.track, GRADE_COLOURS[world.level.grade]);
+      this.buildGates();
+      return;
+    }
+    // A trail centre: no start or finish, just a named arch at the head of every trail.
+    for (const trail of centre.trails) {
+      this.buildTimber(trail.track);
+      this.buildTape(trail.track, GRADE_COLOURS[trail.grade]);
+      this.gantry(trail.track, 24, trail.name.toUpperCase(), GRADE_COLOURS[trail.grade], '#f4f2ec');
+    }
   }
 
   update(camera: THREE.Vector3, detail: number): void {
@@ -133,7 +146,8 @@ export class Scenery {
     const rnd = mulberry32(5);
     const buckets = new Map<number, typeof rocks>();
     rocks.forEach((r, i) => {
-      const k = Math.floor(r.s / 70) * 3 + (i % 3);
+      // By patch of ground, so culling works with more than one trail.
+      const k = (Math.floor(r.x / 70) * 1000 + Math.floor(r.z / 70)) * 3 + (i % 3);
       const l = buckets.get(k);
       if (l) l.push(r);
       else buckets.set(k, [r]);
@@ -164,8 +178,7 @@ export class Scenery {
     return g;
   }
 
-  private buildTimber(): void {
-    const track = this.world.track;
+  private buildTimber(track: Track): void {
     const p = P();
     const logs: THREE.BufferGeometry[] = [];
     const planks: THREE.BufferGeometry[] = [];
@@ -270,8 +283,7 @@ export class Scenery {
   }
 
   /** Race tape on wooden stakes down both sides, with the odd gap. */
-  private buildTape(): void {
-    const track = this.world.track;
+  private buildTape(track: Track, colour: string): void {
     const p = P();
     const rnd = mulberry32(66);
     const posts: THREE.BufferGeometry[] = [];
@@ -293,6 +305,11 @@ export class Scenery {
         track.pointAt(s, p);
         const t = side * (track.widthAt(s) + 0.9 + rnd() * 0.35);
         const [x, z] = this.side(p, t);
+        // Never tape across another trail or a clearing.
+        if (this.world.centre && !this.world.clear(x, z, 0.8, track)) {
+          prev = null;
+          continue;
+        }
         const y = track.heightAt(x, z);
         const lx = (rnd() - 0.5) * 0.12;
         const lz = (rnd() - 0.5) * 0.12;
@@ -326,7 +343,6 @@ export class Scenery {
     geo.setAttribute('uv', new THREE.Float32BufferAttribute(uv, 2));
     geo.setIndex(idx);
     geo.computeVertexNormals();
-    const colour = { green: '#2f9e4f', blue: '#2f74d0', red: '#d6402f', jump: '#e07a1f', black: '#1f55b5', double: '#c22a22' }[this.world.level.grade];
     const tex = clothTexture(
       (ctx, w, h) => {
         ctx.fillStyle = '#eceae4';
@@ -348,8 +364,7 @@ export class Scenery {
   }
 
   /** Scaffold gantry with a fabric banner. */
-  private gantry(s: number, text: string, bg: string, fg: string): void {
-    const track = this.world.track;
+  private gantry(track: Track, s: number, text: string, bg: string, fg: string): void {
     const p = P();
     track.pointAt(s, p);
     const w = track.widthAt(s) + 0.8;
@@ -406,8 +421,8 @@ export class Scenery {
 
   private buildGates(): void {
     const track = this.world.track;
-    this.gantry(1.2, 'START', '#23272a', '#f2f0ea');
-    this.gantry(track.length, 'FINISH', '#e9e6dd', '#1b1d1e');
+    this.gantry(track, 1.2, 'START', '#23272a', '#f2f0ea');
+    this.gantry(track, track.length, 'FINISH', '#e9e6dd', '#1b1d1e');
     const p = P();
     // Splits are just a timing post each side with a numbered board.
     track.checkpoints.forEach((s, i) => {

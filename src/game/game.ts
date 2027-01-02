@@ -3,7 +3,8 @@ import { Autopilot } from '../ai/autopilot';
 import { GameAudio } from '../audio/audio';
 import { Input } from '../input/input';
 import { BikeSim, type Controls, neutralControls } from '../physics/bike';
-import { J, sprintRock } from '../physics/pose';
+import { injuries } from '../physics/injury';
+import { J, JOINTS, sprintRock } from '../physics/pose';
 import { BikeModel } from '../render/bikeModel';
 import { Garage } from '../render/garage';
 import { RiderModel } from '../render/riderModel';
@@ -12,22 +13,30 @@ import { Post } from '../render/post';
 import { Scenery } from '../render/scenery';
 import { Sky } from '../render/sky';
 import { TerrainMeshes } from '../render/terrain';
+import { buildTruck } from '../render/truck';
 import { Vegetation, windTime } from '../render/vegetation';
 import { GaragePanel } from '../ui/garagePanel';
 import { type LevelRecord, loadBikeId, loadBuild, loadRecord, saveRecord } from '../ui/records';
 import { Ui } from '../ui/ui';
-import { LEVELS } from '../world/levels';
+import type { Centre } from '../world/centre';
+import { LEVELS, WORLDS } from '../world/levels';
 import { World } from '../world/world';
 import { feet, loadSettings, saveSettings, VIEWS } from '../ui/settings';
 import { pumpHelp, steerHelp } from './assists';
 import { CrashCam } from './crashCam';
+import { Recorder } from './replay';
 
 const DT = 1 / 240;
 const MAX_FRAME = 1 / 20;
 /** Half-width of the area covered by the shadow map (m). */
 const SHADOW = 58;
 
-type State = 'loading' | 'menu' | 'countdown' | 'riding' | 'finished';
+type State = 'loading' | 'menu' | 'countdown' | 'riding' | 'finished' | 'uplift' | 'replay';
+
+const REPLAY_VIEWS = ['Chase', 'Side', 'Trackside', 'Orbit'] as const;
+const WHY = { fall: 'Went down', impact: 'Landed too hard', otb: 'Over the bars', sideways: 'Landed sideways', tree: 'Hit a tree', rock: 'Hit a rock', post: 'Hit a post', out: 'Off the trail' };
+/** How fast the truck climbs the road (m/s). */
+const TRUCK_SPEED = 28;
 
 interface LevelVisual {
   world: World;
@@ -40,8 +49,7 @@ interface LevelVisual {
 
 const nextFrame = (): Promise<void> => new Promise((r) => requestAnimationFrame(() => r()));
 
-export class Game {
-  private renderer: THREE.WebGLRenderer;
+export class Game {  private renderer: THREE.WebGLRenderer;
   private scene = new THREE.Scene();
   private camera = new THREE.PerspectiveCamera(62, 1, 0.25, 6000);
   private sun = new THREE.DirectionalLight(0xffffff, 3);
@@ -55,13 +63,13 @@ export class Game {
   private skipDraw = false;
   private frameAvg = 1 / 60;
   private sunDir = new THREE.Vector3(0.4, 0.8, 0.3);
-  private visuals: LevelVisual[] = [];
+  private visuals: (LevelVisual | undefined)[] = [];
   private active = -1;
   private input = new Input();
   private audio = new GameAudio();
   private panel = new GaragePanel(loadBuild(loadBikeId()));
   private settings = loadSettings();
-  private ui = new Ui(LEVELS, this.panel, this.settings);
+  private ui = new Ui(WORLDS, this.panel, this.settings);
   private garage: Garage;
   private inGarage = false;
   private crashCam = new CrashCam();
@@ -110,6 +118,18 @@ export class Game {
   private v1 = new THREE.Vector3();
   private v2 = new THREE.Vector3();
   private v3 = new THREE.Vector3();
+  // Replay.
+  private recorder = new Recorder();
+  private ghost!: BikeSim;
+  private ghostDoll = Array.from({ length: JOINTS }, () => new THREE.Vector3());
+  private replay = { t: 0, playing: true, rate: 1, view: 0, from: 'riding' as 'riding' | 'countdown' | 'finished', crashed: false, angle: 0 };
+  private trackside = new THREE.Vector3();
+  // Trail centre.
+  private trail = -1;
+  private waiting = 0;
+  private truck = buildTruck();
+  private upliftS = 0;
+  private damageTime = 0;
 
   constructor(canvas: HTMLCanvasElement) {
     this.renderer = new THREE.WebGLRenderer({ canvas, antialias: false, powerPreference: 'high-performance' });
@@ -132,7 +152,8 @@ export class Game {
     this.model = new BikeModel(this.panel.build);
     this.rider = new RiderModel(this.panel.build);
     this.garage = new Garage(this.renderer, this.model);
-    this.scene.add(this.model.group, this.rider.group, this.dust.points);
+    this.scene.add(this.model.group, this.rider.group, this.dust.points, this.truck);
+    this.truck.visible = false;
 
     // Placeholder terrain until a level is loaded.
     this.sim = new BikeSim({
@@ -157,8 +178,9 @@ export class Game {
 
     this.ui.onLevelFocus = (i) => this.setLevel(i);
     this.ui.onLevelStart = (i) => {
+      if (this.state === 'loading') return;
       this.audio.start();
-      this.startRun(i);
+      void this.load(i).then(() => this.startRun(i));
     };
     this.ui.onNavigate = () => this.audio.click();
     this.ui.onSettings = () => this.applySettings();
@@ -167,37 +189,49 @@ export class Game {
       this.audio.click();
       if (act === 'resume') this.setPaused(false);
       else if (act === 'restart') this.startRun(this.active);
-      else if (act === 'next') this.startRun((this.active + 1) % LEVELS.length);
+      else if (act === 'next') void this.load((this.active + 1) % LEVELS.length).then(() => this.startRun((this.active + 1) % LEVELS.length));
+      else if (act === 'replay') this.startReplay();
       else this.toMenu();
     };
   }
 
   async init(): Promise<void> {
-    for (let i = 0; i < LEVELS.length; i++) {
-      this.ui.setLoadingText(`Building ${LEVELS[i].name}`);
-      await nextFrame();
-      await nextFrame();
-      const world = new World(LEVELS[i]);
-      const theme = LEVELS[i].theme;
-      const group = new THREE.Group();
-      const scenery = new Scenery(world);
-      group.add(new TerrainMeshes(world.track, theme).group, scenery.group);
-      const sky = new Sky(this.renderer, theme);
-      const plants = new Vegetation(this.renderer, world);
-      group.add(sky.group, plants.group);
-      group.visible = false;
-      this.scene.add(group);
-      this.visuals.push({ world, group, sky, plants, scenery, dustColor: new THREE.Color(theme.dust) });
-    }
+    for (let i = 0; i < LEVELS.length; i++) await this.load(i);
     this.ui.buildMenu(
-      this.visuals.map((v) => ({ length: v.world.track.length, drop: v.world.track.elevAt(0) - v.world.track.elevAt(v.world.track.length) })),
+      this.visuals.map((v) => ({ length: v!.world.track.length, drop: v!.world.track.elevAt(0) - v!.world.track.elevAt(v!.world.track.length) })),
     );
     const params = new URLSearchParams(location.search);
     this.demo = params.has('demo');
     this.toMenu();
-    if (params.has('level')) this.startRun(Math.max(0, Math.min(LEVELS.length - 1, Number(params.get('level')) || 0)));
+    if (params.has('level')) {
+      const i = Math.max(0, Math.min(WORLDS.length - 1, Number(params.get('level')) || 0));
+      await this.load(i);
+      this.startRun(i);
+    }
     this.last = performance.now();
     if (!this.fixedQuality) this.renderer.setAnimationLoop((t) => this.frame(t));
+  }
+
+  /** Build a world the first time it is wanted. The trail centre is big, so it waits until asked for. */
+  private async load(i: number): Promise<void> {
+    if (this.visuals[i]) return;
+    const state = this.state;
+    this.state = 'loading';
+    this.ui.loading(`Building ${WORLDS[i].name}`);
+    await nextFrame();
+    await nextFrame();
+    const world = new World(WORLDS[i]);
+    const theme = WORLDS[i].theme;
+    const group = new THREE.Group();
+    const scenery = new Scenery(world);
+    group.add(new TerrainMeshes(world).group, scenery.group);
+    const sky = new Sky(this.renderer, theme);
+    const plants = new Vegetation(this.renderer, world);
+    group.add(sky.group, plants.group);
+    group.visible = false;
+    this.scene.add(group);
+    this.visuals[i] = { world, group, sky, plants, scenery, dustColor: new THREE.Color(theme.dust) };
+    this.state = state;
   }
 
   /** Test hook (?debug): step simulated time without drawing, then draw one frame. */
@@ -232,9 +266,9 @@ export class Game {
 
   private setLevel(i: number): void {
     if (i === this.active || !this.visuals[i]) return;
-    if (this.active >= 0) this.visuals[this.active].group.visible = false;
+    if (this.active >= 0) this.visuals[this.active]!.group.visible = false;
     this.active = i;
-    const v = this.visuals[i];
+    const v = this.visuals[i]!;
     v.group.visible = true;
     const th = v.world.level.theme;
     this.post.setTheme(th);
@@ -250,13 +284,19 @@ export class Game {
   }
 
   private get world(): World {
-    return this.visuals[this.active].world;
+    return this.visuals[this.active]!.world;
+  }
+
+  private get centre(): Centre | null {
+    return this.world.centre;
   }
 
   private toMenu(): void {
     this.state = 'menu';
     this.blurSpeed = 0;
     this.paused = false;
+    this.truck.visible = false;
+    this.ui.damage(null);
     this.model.group.visible = this.rider.group.visible = false;
     this.dust.clear();
     this.input.clearActions();
@@ -265,30 +305,45 @@ export class Game {
     this.camSnap = true;
   }
 
-  private placeAt(s: number, speed: number): void {
-    const track = this.world.track;
+  private placeAt(s: number, speed: number, track = this.world.track): void {
     track.pointAt(s, this.pt);
-    this.sim.reset(this.pt.x, this.pt.z, this.pt.tx, this.pt.tz, speed);
+    this.place(this.pt.x, this.pt.z, this.pt.tx, this.pt.tz, speed);
+    this.progress = s;
+  }
+
+  private place(x: number, z: number, dx: number, dz: number, speed: number): void {
+    this.sim.reset(x, z, dx, dz, speed);
     this.sim.toWorld(0, 0, 0, this.currPos);
     this.currQ.set(this.sim.qx, this.sim.qy, this.sim.qz, this.sim.qw);
     this.prevPos.copy(this.currPos);
     this.prevQ.copy(this.currQ);
-    this.progress = s;
     this.acc = 0;
     this.camSnap = true;
+  }
+
+  /** Stand the bike in the top clearing, looking down the hill. */
+  private toTop(): void {
+    const top = this.centre!.top;
+    this.place(top.x, top.z - 4, 0, 1, 0);
+    this.trail = -1;
+    this.waiting = 0;
+    this.progress = 0;
   }
 
   private startRun(i: number): void {
     this.setLevel(i);
     const track = this.world.track;
-    this.record = loadRecord(LEVELS[i].id);
+    const free = !!this.centre;
+    this.record = free ? null : loadRecord(WORLDS[i].id);
     this.leaveGarage();
     this.model.group.visible = this.rider.group.visible = true;
+    this.truck.visible = false;
     this.rider.setFirstPerson(this.helmetView);
-    this.placeAt(0, 0);
-    this.state = 'countdown';
+    if (free) this.toTop();
+    else this.placeAt(0, 0);
+    this.state = free ? 'riding' : 'countdown';
     this.paused = false;
-    this.countdown = 3.3;
+    this.countdown = free ? 0 : 3.3;
     this.countdownShown = '';
     this.time = 0;
     this.crashes = 0;
@@ -296,33 +351,42 @@ export class Game {
     this.nextCp = 0;
     this.splits = [];
     this.offTimer = 0;
+    this.damageTime = 0;
+    this.recorder.clear();
     this.dust.clear();
     this.input.clearActions();
-    this.autopilot = this.demo ? new Autopilot(track, { green: 11, blue: 11, red: 12, jump: 12, black: 11, double: 9 }[LEVELS[i].grade]) : null;
-    this.ui.showRide(LEVELS[i]);
+    this.autopilot = this.demo && !free ? new Autopilot(track, { green: 11, blue: 11, red: 12, jump: 12, black: 11, double: 9, centre: 10 }[WORLDS[i].grade]) : null;
+    this.ui.showRide(WORLDS[i]);
+    this.ui.damage(null);
     this.input.blockCrouch();
   }
 
   private setPaused(p: boolean): void {
     if (this.state !== 'riding' && this.state !== 'countdown') return;
     this.paused = p;
-    if (p) {
-      this.ui.showPause({
-        level: LEVELS[this.active],
-        time: this.time,
-        speed: this.topSpeed,
-        crashes: this.crashes,
-        progress: this.progress / this.world.track.length,
-      });
-    } else this.ui.hideOverlays();
+    if (p) this.showPause();
+    else this.ui.hideOverlays();
     this.input.blockCrouch();
     this.input.clearActions();
   }
 
+  private showPause(): void {
+    this.ui.showPause({
+      level: WORLDS[this.active],
+      time: this.time,
+      speed: this.topSpeed,
+      crashes: this.crashes,
+      progress: this.progress / (this.trail >= 0 && this.centre ? this.world.tracks[this.trail] : this.world.track).length,
+    });
+  }
+
   private respawn(): void {
     const track = this.world.track;
-    const cp = this.nextCp > 0 ? track.checkpoints[this.nextCp - 1] : 0;
-    this.placeAt(cp + (this.nextCp > 0 ? 2 : 0), this.nextCp > 0 ? 4 : 0);
+    if (!this.centre) {
+      const cp = this.nextCp > 0 ? track.checkpoints[this.nextCp - 1] : 0;
+      this.placeAt(cp + (this.nextCp > 0 ? 2 : 0), this.nextCp > 0 ? 4 : 0);
+    } else if (this.trail >= 0) this.placeAt(Math.max(0, this.progress - 8), 3, this.world.tracks[this.trail]);
+    else this.toTop();
     this.offTimer = 0;
     this.ui.crash(false);
     this.input.blockCrouch();
@@ -353,12 +417,16 @@ export class Game {
         this.garage.update(dt);
         this.audio.update(this.sim, false);
       } else this.updateMenuCamera(dt);
+    } else if (this.state === 'uplift') {
+      this.updateUplift(dt);
+    } else if (this.state === 'replay') {
+      this.updateReplay(dt);
     } else if (this.state !== 'loading') {
       this.updateRide(dt);
     }
     windTime.value += dt;
     if (this.active >= 0 && !this.inGarage) {
-      const v = this.visuals[this.active];
+      const v = this.visuals[this.active]!;
       v.sky.update(this.camera);
       const detail = [0.45, 0.65, 0.85, 1][this.quality];
       v.plants.update(this.camera.position, detail);
@@ -399,7 +467,7 @@ export class Game {
     }
     if (this.paused || this.state === 'finished') {
       this.ui.navigate(input);
-      if (this.state === 'menu' || this.state === 'countdown') return;
+      if (this.state === 'menu' || this.state === 'countdown' || this.state === 'replay' || this.state === 'loading') return;
     }
     if (this.paused) {
       if (input.take('back')) this.setPaused(false);
@@ -445,11 +513,15 @@ export class Game {
         this.countdownShown = '';
         this.ui.countdown(null);
       }
-      if (input.take('reset') && this.time > 0.5) this.respawn();
+      if (input.take('reset') && this.time > 0.5) {
+        // In the bottom clearing the same button calls the truck.
+        if (this.atBottom() && !sim.crashed) return this.startUplift();
+        this.respawn();
+      }
       Object.assign(c, this.autopilot ? this.autopilot.update(sim) : input.controls);
       if (!this.autopilot) {
         if (this.settings.pumpHelp) pumpHelp(sim, this.world, c);
-        if (this.settings.steerHelp) steerHelp(sim, this.world.track, c);
+        if (this.settings.steerHelp) steerHelp(sim, this.centre && this.trail >= 0 ? this.world.tracks[this.trail] : this.world.track, c);
       }
       this.time += dt;
     } else {
@@ -476,30 +548,207 @@ export class Game {
     this.trackProgress(dt);
     this.emitDust(dt);
     this.dust.update(dt);
-    this.animate(dt);
+    this.animate(sim, dt, sim.crashed ? sim.ragdoll.pos : null);
+    this.recorder.record(dt, sim, this.crank, this.renderPos, this.renderQ);
     this.blurSpeed += ((sim.crashed ? 0 : Math.max(0, Math.min(1, (sim.speed - 4) / 9))) - this.blurSpeed) * Math.min(1, dt * 4);
     if (sim.crashed && this.state === 'riding') this.updateCrash(real);
     else this.updateChaseCamera(dt);
+    this.updateDamage(real);
     this.audio.update(sim, true);
     this.topSpeed = Math.max(this.topSpeed, sim.crashed ? 0 : sim.speed);
     this.ui.hud(real, this.time, sim.speed);
   }
 
-  /** Pose the bike and rider from the simulation. */
-  private animate(dt: number): void {
-    const sim = this.sim;
-    // Cranks follow the pedalling, then drift back to level.
-    const d = sim.crank - this.lastCrank;
-    this.lastCrank = sim.crank;
-    if (d > 0) this.crank += d;
-    else if (!sim.crashed) {
-      const level = Math.round((this.crank - Math.PI / 2) / Math.PI) * Math.PI + Math.PI / 2;
-      this.crank += (level - this.crank) * Math.min(1, dt * 6);
+  /** What the crash did, shown as it happens and left up for a while after getting back on. */
+  private updateDamage(real: number): void {
+    const doll = this.sim.ragdoll;
+    if (this.sim.crashed) {
+      this.damageTime = 6;
+      // Nothing to report until the body has actually landed.
+      if (doll.time > 0.5) this.ui.damage(injuries(doll.impacts, doll.scraped, this.sim.crashReason));
+    } else if (this.damageTime > 0 && (this.damageTime -= real) <= 0) this.ui.damage(null);
+  }
+
+  private atBottom(): boolean {
+    const b = this.centre?.bottom;
+    return !!b && Math.hypot(this.sim.px - b.x, this.sim.pz - b.z) < b.r;
+  }
+
+  // --- Uplift ----------------------------------------------------------------------------
+
+  private startUplift(): void {
+    this.state = 'uplift';
+    this.upliftS = this.centre!.road.length;
+    this.truck.visible = true;
+    this.rider.group.visible = false;
+    this.dust.clear();
+    this.blurSpeed = 0;
+    this.camSnap = true;
+    this.input.clearActions();
+    this.ui.damage(null);
+    this.ui.toast('Uplift', 'A to skip', 3);
+    this.ui.uplift(true);
+  }
+
+  private updateUplift(dt: number): void {
+    const input = this.input;
+    if (input.take('pause')) return this.toMenu();
+    this.upliftS -= TRUCK_SPEED * dt;
+    if (input.take('confirm') || input.take('reset') || this.upliftS <= 4) {
+      this.truck.visible = false;
+      this.rider.group.visible = true;
+      this.ui.uplift(false);
+      this.toTop();
+      this.state = 'riding';
+      this.input.blockCrouch();
+      this.input.clearActions();
+      return;
     }
-    if (!sim.crashed) sim.crankPose = this.crank;
+    // Up the road, so heading back along it.
+    const p = this.pt;
+    this.centre!.road.pointAt(this.upliftS, p);
+    const dx = -p.tx;
+    const dz = -p.tz;
+    const y = this.world.heightAt(p.x, p.z);
+    const pitch = Math.atan2(this.world.heightAt(p.x + dx * 1.6, p.z + dz * 1.6) - this.world.heightAt(p.x - dx * 1.6, p.z - dz * 1.6), 3.2);
+    this.truck.position.set(p.x, y, p.z);
+    this.truck.rotation.set(-pitch, Math.atan2(dx, dz), 0, 'YXZ');
+    this.truck.updateMatrixWorld();
+    // The bike rides with its front wheel hung over the tailgate.
+    this.model.group.position.copy(this.truck.localToWorld(this.v1.set(0, 1.5, -1.9)));
+    this.model.group.quaternion.copy(this.truck.quaternion).multiply(this.rockQ.setFromAxisAngle(this.v2.set(0, 1, 0), Math.PI));
+    const want = this.v3.set(p.x - dx * 8 + dz * 2.5, 0, p.z - dz * 8 - dx * 2.5);
+    want.y = Math.max(y + 3.6, this.world.heightAt(want.x, want.z) + 1);
+    if (this.camSnap) this.camPos.copy(want);
+    else this.camPos.lerp(want, 1 - Math.exp(-dt * 6));
+    this.camSnap = false;
+    this.camera.position.copy(this.camPos);
+    this.camera.up.set(0, 1, 0);
+    this.camera.lookAt(this.v2.set(p.x, y + 1.4, p.z));
+    this.camera.fov = 62;
+    this.camera.updateProjectionMatrix();
+    this.placeSun(this.truck.position);
+    this.ui.hud(dt, this.time, TRUCK_SPEED);
+    this.audio.update(this.sim, false);
+  }
+
+  // --- Replay ----------------------------------------------------------------------------
+
+  private startReplay(): void {
+    if (this.recorder.duration <= 0) return;
+    this.ghost = new BikeSim(this.world, this.model.spec);
+    const r = this.replay;
+    r.from = this.state as 'riding' | 'countdown' | 'finished';
+    r.t = 0;
+    r.playing = true;
+    r.rate = 1;
+    r.crashed = false;
+    this.state = 'replay';
+    this.paused = false;
+    this.camSnap = true;
+    this.dust.clear();
+    this.ui.damage(null);
+    this.ui.showReplay(true);
+    this.input.clearActions();
+  }
+
+  private endReplay(): void {
+    this.ui.showReplay(false);
+    this.camSnap = true;
+    // Put the bike and rider back where the ride left them.
+    this.animate(this.sim, 0, this.sim.crashed ? this.sim.ragdoll.pos : null);
+    this.updateChaseCamera(0);
+    this.rider.setFirstPerson(this.helmetView && !this.sim.crashed);
+    this.input.clearActions();
+    if (this.replay.from === 'finished') {
+      this.state = 'finished';
+      this.ui.showFinishAgain();
+    } else {
+      this.state = this.replay.from;
+      this.paused = true;
+      this.showPause();
+    }
+  }
+
+  private updateReplay(dt: number): void {
+    const input = this.input;
+    const r = this.replay;
+    if (input.take('back') || input.take('pause') || input.take('reset')) return this.endReplay();
+    const end = this.recorder.duration;
+    if (input.take('confirm')) {
+      if (r.t >= end) r.t = 0;
+      r.playing = r.t === 0 || !r.playing;
+    }
+    if (input.take('up')) r.rate = Math.min(2, r.rate * 2);
+    if (input.take('down')) r.rate = Math.max(0.25, r.rate / 2);
+    if (input.take('camera')) {
+      r.view = (r.view + 1) % REPLAY_VIEWS.length;
+      this.camSnap = true;
+    }
+    const scrub = input.controls.steer;
+    if (Math.abs(scrub) > 0.2) r.playing = false;
+    r.t = Math.max(0, Math.min(end, r.t + (Math.abs(scrub) > 0.2 ? scrub * 5 * dt : r.playing ? r.rate * dt : 0)));
+
+    const ghost = this.ghost;
+    const f = this.recorder.apply(r.t, ghost, this.renderPos, this.renderQ, this.ghostDoll)!;
+    this.crank = f.crank;
+    this.animate(ghost, 0, f.crashed ? this.ghostDoll : null);
+    this.replayCamera(dt, f.crashed);
+    this.ui.replay(r.t, end, r.playing ? r.rate : 0, REPLAY_VIEWS[r.view]);
+    this.audio.update(this.sim, false);
+  }
+
+  private replayCamera(dt: number, crashed: boolean): void {
+    const view = REPLAY_VIEWS[this.replay.view];
+    const cam = this.camera;
+    const focus = this.v1.copy(crashed ? this.ghostDoll[J.hip] : this.renderPos);
+    focus.y += crashed ? 0.2 : 0.75;
+    const g = this.ghost;
+    const v = Math.hypot(g.vx, g.vz);
+    if (v > 2.5 && !crashed) this.camDir.set(g.vx / v, 0, g.vz / v);
+    const pos = this.v3;
+    this.replay.angle += this.input.look.x * dt * 2.5;
+    if (view === 'Chase') pos.copy(focus).addScaledVector(this.camDir, -3.6).y += 1.1;
+    else if (view === 'Side') pos.set(focus.x + this.camDir.z * 4.5, focus.y + 0.4, focus.z - this.camDir.x * 4.5);
+    else if (view === 'Orbit') pos.set(focus.x + Math.sin(this.replay.angle) * 4.5, focus.y + 1.4, focus.z + Math.cos(this.replay.angle) * 4.5);
+    else {
+      // A camera by the side of the trail, moved on once the rider has gone by.
+      if (this.camSnap || this.trackside.distanceTo(focus) > 22) {
+        this.trackside.copy(focus).addScaledVector(this.camDir, 11);
+        this.trackside.x += this.camDir.z * 3.5;
+        this.trackside.z -= this.camDir.x * 3.5;
+        this.trackside.y = this.world.heightAt(this.trackside.x, this.trackside.z) + 1.5;
+      }
+      pos.copy(this.trackside);
+    }
+    pos.y = Math.max(pos.y, this.world.heightAt(pos.x, pos.z) + 0.6);
+    if (this.camSnap || view === 'Trackside') this.camPos.copy(pos);
+    else this.camPos.lerp(pos, 1 - Math.exp(-dt * 10));
+    this.camSnap = false;
+    cam.position.copy(this.camPos);
+    cam.up.set(0, 1, 0);
+    cam.lookAt(focus);
+    cam.fov = view === 'Trackside' ? 38 : 60;
+    cam.updateProjectionMatrix();
+    this.placeSun(focus);
+  }
+
+  /** Pose the bike and rider from the simulation, or from a replayed copy of it. */
+  private animate(sim: BikeSim, dt: number, doll: THREE.Vector3[] | null): void {
+    if (sim === this.sim) {
+      // Cranks follow the pedalling, then drift back to level.
+      const d = sim.crank - this.lastCrank;
+      this.lastCrank = sim.crank;
+      if (d > 0) this.crank += d;
+      else if (!sim.crashed) {
+        const level = Math.round((this.crank - Math.PI / 2) / Math.PI) * Math.PI + Math.PI / 2;
+        this.crank += (level - this.crank) * Math.min(1, dt * 6);
+      }
+      if (!sim.crashed) sim.crankPose = this.crank;
+    }
     this.model.group.position.copy(this.renderPos);
     this.model.group.quaternion.copy(this.renderQ);
-    const rock = sim.crashed ? 0 : sprintRock(sim, this.crank);
+    const rock = doll ? 0 : sprintRock(sim, this.crank);
     if (rock !== 0) {
       // Rock about the line through the tyres, not the bottom bracket.
       const bb = sim.spec.bb;
@@ -507,7 +756,7 @@ export class Game {
       this.model.group.quaternion.multiply(this.rockQ.setFromAxisAngle(this.v1.set(0, 0, 1), rock));
     }
     this.model.poseFrom(sim, this.crank);
-    if (sim.crashed) this.rider.crash(sim.ragdoll.pos);
+    if (doll) this.rider.crash(doll);
     else this.rider.ride(sim, this.crank, this.renderPos, this.renderQ);
   }
 
@@ -596,8 +845,10 @@ export class Game {
         this.shake = Math.min(1, e.impact / 7);
         this.burst(sim.rear.cx, sim.rear.cy, sim.rear.cz, Math.round(10 + e.impact * 6), 1.2 + e.impact * 0.3);
         if (this.state === 'riding' && e.airTime > 0.75) {
-          const whip = e.whip > 0.45 ? `Whip ${Math.round((e.whip * 180) / Math.PI)}°` : '';
-          this.ui.toast(whip || feet(e.distance), whip ? `${feet(e.distance)}, ${e.airTime.toFixed(2)} s` : `${e.airTime.toFixed(2)} s in the air`);
+          // Half turns are called as spins; anything less is a whip.
+          const deg = (e.whip * 180) / Math.PI;
+          const trick = deg > 140 ? `${Math.max(1, Math.round(deg / 180)) * 180}` : e.whip > 0.45 ? `Whip ${Math.round(deg)}°` : '';
+          this.ui.toast(trick || feet(e.distance), trick ? `${feet(e.distance)}, ${e.airTime.toFixed(2)} s` : `${e.airTime.toFixed(2)} s in the air`);
         }
       } else if (e.type === 'crash') {
         this.audio.crash();
@@ -609,8 +860,7 @@ export class Game {
           this.ui.crash(true);
           this.input.clearActions();
           this.crashes++;
-          const why = { fall: 'Went down', impact: 'Landed too hard', tree: 'Hit a tree', rock: 'Hit a rock', post: 'Hit a post', out: 'Off the trail' }[e.reason];
-          this.ui.toast(why, '', 2.2);
+          this.ui.toast(WHY[e.reason], '', 2.2);
         }
       }
     }
@@ -618,6 +868,10 @@ export class Game {
   }
 
   private trackProgress(dt: number): void {
+    if (this.centre) {
+      this.roam(dt);
+      return;
+    }
     const sim = this.sim;
     const track = this.world.track;
     const located = track.locate(sim.px, sim.pz, this.loc);
@@ -643,8 +897,30 @@ export class Game {
     if (this.progress >= track.length) this.finish();
   }
 
+  /** Free riding: remember which trail the rider is on, and offer the truck at the bottom. */
+  private roam(dt: number): void {
+    const sim = this.sim;
+    if (sim.crashed || this.state !== 'riding') return;
+    const trails = this.centre!.trails;
+    const i = this.world.nearest(sim.px, sim.pz, this.loc);
+    const on = i >= 0 && this.loc.d < this.world.tracks[i].widthAt(this.loc.s) + 0.5;
+    if (on && i < trails.length && this.loc.s > 24) {
+      if (i !== this.trail) this.ui.toast(trails[i].name, trails[i].difficulty, 2.2);
+      this.trail = i;
+      this.progress = this.loc.s;
+    } else if (on && i === this.trail) this.progress = this.loc.s;
+
+    if (!this.atBottom()) this.waiting = 0;
+    else {
+      if (this.waiting === 0) this.ui.toast('Bottom clearing', 'Stop, or press B, for the truck', 3);
+      // Standing still long enough means they are waiting for it.
+      this.waiting += sim.speed < 1.5 ? dt : 1e-6;
+      if (this.waiting > 1.2) this.startUplift();
+    }
+  }
+
   private finish(): void {
-    const level = LEVELS[this.active];
+    const level = WORLDS[this.active];
     this.state = 'finished';
     this.finishTimer = 0;
     this.splits.push(this.time);
@@ -665,7 +941,7 @@ export class Game {
   }
 
   private burst(x: number, y: number, z: number, n: number, power: number): void {
-    const col = this.visuals[this.active].dustColor;
+    const col = this.visuals[this.active]!.dustColor;
     for (let i = 0; i < n; i++) {
       const a = Math.random() * Math.PI * 2;
       const r = power * (0.3 + Math.random());
@@ -676,7 +952,7 @@ export class Game {
   private emitDust(dt: number): void {
     const sim = this.sim;
     if (sim.crashed) return;
-    const col = this.visuals[this.active].dustColor;
+    const col = this.visuals[this.active]!.dustColor;
     for (const w of [sim.rear, sim.front]) {
       if (!w.grounded) continue;
       const loose = w.surface?.kind === 'loose' || w.surface?.kind === 'offtrack' ? 1 : 0.45;

@@ -1,7 +1,8 @@
 import type { Terrain } from '../physics/bike';
+import type { Centre } from './centre';
 import type { LevelDef } from './levels';
 import { mulberry32, vnoise } from './noise';
-import type { Surface, Track } from './track';
+import { type Locate, type Surface, SURFACES, type Track, type Tread } from './track';
 
 export interface Tree {
   x: number;
@@ -34,25 +35,82 @@ const CELL = 4;
 /** A built level: the track height field plus scattered scenery and solid tree trunks. */
 export class World implements Terrain {
   readonly track: Track;
+  /** Every trail on the hill: just the one for a race, all of them and the road at a trail centre. */
+  readonly tracks: Track[];
+  readonly centre: Centre | null;
   readonly trees: Tree[] = [];
   readonly rocks: Rock[] = [];
   private trunks = new Map<number, number[]>();
+  private tread: Tread = { s: 0, t: 0, d: 0, w: 0, h: 0 };
+  private near: Locate = { s: 0, t: 0, d: 0 };
 
   constructor(readonly level: LevelDef) {
-    this.track = level.build();
+    this.centre = level.centre?.() ?? null;
+    this.tracks = this.centre ? [...this.centre.trails.map((t) => t.track), this.centre.road] : [level.build()];
+    this.track = this.tracks[0];
     this.scatter();
   }
 
+  /** Index of the trail nearest (x, z), filling `out`; -1 if none is within reach. */
+  nearest(x: number, z: number, out: Locate): number {
+    let best = -1;
+    let s = 0;
+    let t = 0;
+    let d = Infinity;
+    for (let i = 0; i < this.tracks.length; i++) {
+      if (!this.tracks[i].locate(x, z, out) || out.d >= d) continue;
+      best = i;
+      ({ s, t, d } = out);
+    }
+    if (best >= 0) Object.assign(out, { s, t, d });
+    return best;
+  }
+
+  /** False if (x, z) is on, or within `margin` of, any trail but `own`, or in a clearing. */
+  clear(x: number, z: number, margin: number, own?: Track): boolean {
+    for (const t of this.tracks) if (t !== own && t.locate(x, z, this.near) && this.near.d < t.widthAt(this.near.s) + margin) return false;
+    const c = this.centre;
+    return !c || ![c.top, c.bottom].some((p) => Math.hypot(x - p.x, z - p.z) < p.r + margin);
+  }
+
   heightAt(x: number, z: number): number {
-    return this.track.heightAt(x, z);
+    if (!this.centre) return this.track.heightAt(x, z);
+    const o = this.tread;
+    let sum = 0;
+    let weight = 0;
+    let hold = 0;
+    let d = 99;
+    for (const track of this.tracks) {
+      if (!track.tread(x, z, o)) continue;
+      d = Math.min(d, o.d);
+      if (o.w <= 0) continue;
+      // Whichever trail you are on takes over completely; between two, they share the ground.
+      const k = (o.w * o.w) / (1.001 - o.w);
+      sum += k * o.h;
+      weight += k;
+      hold = Math.max(hold, o.w);
+    }
+    const wild = this.track.natural(x, z) + (d < 99 ? this.track.detail(x, z, d) : 0);
+    return weight > 0 ? wild + (sum / weight - wild) * hold : wild;
   }
 
   normalAt(x: number, z: number, out: { x: number; y: number; z: number }): void {
-    this.track.normalAt(x, z, out);
+    if (!this.centre) return this.track.normalAt(x, z, out);
+    const e = 0.12;
+    const nx = this.heightAt(x - e, z) - this.heightAt(x + e, z);
+    const nz = this.heightAt(x, z - e) - this.heightAt(x, z + e);
+    const l = Math.hypot(nx, 2 * e, nz);
+    out.x = nx / l;
+    out.y = (2 * e) / l;
+    out.z = nz / l;
   }
 
   surfaceAt(x: number, z: number): Surface {
-    return this.track.surfaceAt(x, z);
+    if (!this.centre) return this.track.surfaceAt(x, z);
+    const i = this.nearest(x, z, this.near);
+    // The clearings are packed gravel.
+    if (!this.clear(x, z, 0) && (i < 0 || this.near.d > this.tracks[i].widthAt(this.near.s) + 0.5)) return SURFACES.hardpack;
+    return i < 0 ? SURFACES.offtrack : this.tracks[i].surfaceAt(x, z);
   }
 
   obstacleAt(x: number, z: number, radius: number, out: { nx: number; nz: number; pen: number }): boolean {
@@ -90,11 +148,9 @@ export class World implements Terrain {
   }
 
   private scatter(): void {
-    const track = this.track;
     const theme = this.level.theme;
     const rnd = mulberry32(this.level.seed * 7919 + 13);
     const p = { x: 0, y: 0, z: 0, tx: 0, tz: 0 };
-    const span = track.sMax - track.sMin;
     const taken = new Map<number, [number, number][]>();
     const crowded = (x: number, z: number, gap: number): boolean => {
       const cx = Math.floor(x / 3);
@@ -111,7 +167,10 @@ export class World implements Terrain {
       return false;
     };
 
-    const place = (perMetre: number, tMin: number, tMax: number, near: boolean): void => {
+    // Several trails share the hill, so each needs fewer of its own trees away from the edges.
+    const thin = (near: number): number => (this.centre ? near : 1);
+    const place = (track: Track, perMetre: number, tMin: number, tMax: number, near: boolean): void => {
+      const span = track.sMax - track.sMin;
       const count = Math.round(span * perMetre);
       for (let i = 0; i < count; i++) {
         const s = track.sMin + rnd() * span;
@@ -128,6 +187,7 @@ export class World implements Terrain {
         const z = p.z - p.tx * t;
         if (vnoise(x / 26, z / 26, 77) > 0.3 + 0.5 * cover) continue;
         if (track.distanceBrute(x, z) < Math.min(clear, Math.abs(t)) - 0.01) continue;
+        if (this.centre && !this.clear(x, z, 2.2, track)) continue;
         if (crowded(x, z, near ? 1.5 : 2.4)) continue;
         // Saplings mixed in among the full-grown trees.
         const young = rnd() < 0.22;
@@ -136,13 +196,22 @@ export class World implements Terrain {
         const gap = Math.abs(t) - track.widthAt(s);
         if (young && gap < 2.2) continue;
         const species = gap > 4.6 && rnd() < theme.speciesMix * 1.25 ? 0 : 1;
-        this.trees.push({ x, y: track.heightAt(x, z) - 0.12, z, scale, rot: rnd() * Math.PI * 2, tint: rnd(), species, s, near });
+        this.trees.push({ x, y: this.heightAt(x, z) - 0.12, z, scale, rot: rnd() * Math.PI * 2, tint: rnd(), species, s, near });
         if (near && Math.abs(t) < 16) this.addTrunk(x, z, 0.2 * scale);
       }
     };
-    place(4.6, 0, 42, true);
-    place(4.4, 42, 130, false);
-    place(2.8, 130, 330, false);
+    for (const track of this.tracks) {
+      place(track, 4.6 * thin(0.8), 0, 42, true);
+      place(track, 4.4 * thin(0.3), 42, 130, false);
+      place(track, 2.8 * thin(0.25), 130, 330, false);
+      this.scatterRocks(track, rnd);
+    }
+  }
+
+  private scatterRocks(track: Track, rnd: () => number): void {
+    const theme = this.level.theme;
+    const p = { x: 0, y: 0, z: 0, tx: 0, tz: 0 };
+    const span = track.sMax - track.sMin;
 
     // Crags: stacked boulders out on the hillside, to give an open slope some shape.
     if (theme.outcrops) {
@@ -158,7 +227,7 @@ export class World implements Terrain {
           const size = i === 0 ? big : big * (0.3 + rnd() * 0.5);
           const x = cx + (i ? (rnd() - 0.5) * big * 2.4 : 0);
           const z = cz + (i ? (rnd() - 0.5) * big * 2.4 : 0);
-          this.rocks.push({ x, y: track.heightAt(x, z) + size * 0.15, z, sx: size, sy: size * (0.7 + rnd() * 0.7), sz: size * (0.8 + rnd() * 0.4), rot: rnd() * 6.28, s });
+          this.rocks.push({ x, y: this.heightAt(x, z) + size * 0.15, z, sx: size, sy: size * (0.7 + rnd() * 0.7), sz: size * (0.8 + rnd() * 0.4), rot: rnd() * 6.28, s });
         }
       }
     }
@@ -173,7 +242,8 @@ export class World implements Terrain {
           const t = side * (track.widthAt(s) + size * 0.85 + 0.12 + rnd() * 0.3);
           const x = p.x + p.tz * t;
           const z = p.z - p.tx * t;
-          this.rocks.push({ x, y: Math.min(track.heightAt(x, z), track.elevAt(s)) - size * 0.1, z, sx: size * 1.1, sy: size * (0.6 + rnd() * 0.4), sz: size * 1.2, rot: rnd() * 6.28, s });
+          if (this.centre && !this.clear(x, z, 0.8, track)) continue;
+          this.rocks.push({ x, y: Math.min(this.heightAt(x, z), track.elevAt(s)) - size * 0.1, z, sx: size * 1.1, sy: size * (0.6 + rnd() * 0.4), sz: size * 1.2, rot: rnd() * 6.28, s });
         }
       }
     }
@@ -189,9 +259,10 @@ export class World implements Terrain {
       const z = p.z - p.tx * t;
       if (track.distanceBrute(x, z) < hw + 0.38) continue;
       const size = near ? 0.14 + rnd() * rnd() * 0.65 : 0.25 + rnd() ** 3 * 2.6;
+      if (this.centre && !this.clear(x, z, size + 0.4, track)) continue;
       this.rocks.push({
         x,
-        y: track.heightAt(x, z) - size * 0.22,
+        y: this.heightAt(x, z) - size * 0.22,
         z,
         sx: size * (0.8 + rnd() * 0.6),
         sy: size * (0.5 + rnd() * 0.45),
